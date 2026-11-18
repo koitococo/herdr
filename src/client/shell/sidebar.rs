@@ -652,7 +652,10 @@ pub(in crate::client::shell) fn workspace_rows(
         config,
         crate::ui::SpaceTokenContext {
             workspace: label,
-            branch: workspace.branch.as_deref(),
+            branch: workspace
+                .branch
+                .as_deref()
+                .or_else(|| workspace.worktree.is_none().then_some("(no git)")),
             state_text: status_text(status),
             ahead_behind: workspace.git_ahead_behind,
             tokens: &token_values,

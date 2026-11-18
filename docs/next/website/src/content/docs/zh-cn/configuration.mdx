@@ -390,11 +390,11 @@ Space 行支持以下内置 token：
 - `state_icon` — Space 汇总后智能体状态的彩色图标。
 - `state_text` — Space 汇总后智能体状态的文本。
 - `workspace` — 工作区名称。
-- `branch` — Git 分支（如有）。
+- `branch` — Git 分支；未报告分支或 worktree 时显示 `(no git)`。
 - `git_status` — 非零时显示 Git ahead 和 behind 数量。
 - `$name` — 名为 `name` 的自定义工作区元数据。
 
-token 会按配置顺序渲染。Herdr 通常使用 ` · ` 分隔相邻值，并在 `state_icon` 后使用一个空格。缺失值及其分隔符会消失；当一行中的所有 token 都没有值时，该行会消失。已有的自定义行不会改变；如果希望在自定义的多机器布局中显示机器标识，请显式添加 `machine`。每个布局最多可包含 16 行，每行最多可包含 16 个 token。
+token 会按配置顺序渲染。Herdr 通常使用 ` · ` 分隔相邻值，并在 `state_icon` 后使用一个空格。缺失值及其分隔符会消失。没有值的行会隐藏，但已报告的 worktree 没有可显示的分支时，`branch` 行会留空。如果希望在自定义的多机器布局中显示机器标识，请显式添加 `machine`。每个布局最多可包含 16 行，每行最多可包含 16 个 token。
 
 也可以用内联样式表定义 token：
 
