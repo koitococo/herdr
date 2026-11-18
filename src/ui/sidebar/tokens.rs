@@ -56,6 +56,7 @@ pub(crate) fn space_rows(
         .rows
         .iter()
         .filter_map(|row| {
+            let mut reserve_branch_row = false;
             let resolved = row
                 .iter()
                 .filter_map(|configured| {
@@ -68,10 +69,11 @@ pub(crate) fn space_rows(
                         SpaceSidebarToken::Workspace => {
                             Some(ResolvedTokenKind::Workspace(context.workspace.to_string()))
                         }
-                        SpaceSidebarToken::Branch if !context.suppress_git_details => context
-                            .branch
-                            .map(|branch| ResolvedTokenKind::Branch(branch.to_string())),
-                        SpaceSidebarToken::Branch => None,
+                        SpaceSidebarToken::Branch => {
+                            let branch = context.branch.filter(|_| !context.suppress_git_details);
+                            reserve_branch_row |= branch.is_none();
+                            branch.map(|branch| ResolvedTokenKind::Branch(branch.to_string()))
+                        }
                         SpaceSidebarToken::GitStatus if !context.suppress_git_details => context
                             .ahead_behind
                             .filter(|(ahead, behind)| *ahead > 0 || *behind > 0)
@@ -90,7 +92,7 @@ pub(crate) fn space_rows(
                     Some(ResolvedToken::new(kind, style))
                 })
                 .collect::<Vec<_>>();
-            (!resolved.is_empty()).then_some(resolved)
+            (!resolved.is_empty() || reserve_branch_row).then_some(resolved)
         })
         .collect()
 }
@@ -111,7 +113,7 @@ mod tests {
     use crate::config::SpaceSidebarToken;
 
     #[test]
-    fn grouped_children_suppress_all_builtin_git_details() {
+    fn grouped_children_reserve_a_row_without_repeating_git_details() {
         let config = SpacesSidebarConfig::default();
 
         assert_eq!(
@@ -126,10 +128,13 @@ mod tests {
                     suppress_git_details: true,
                 },
             ),
-            vec![vec![
-                ResolvedToken::unstyled(ResolvedTokenKind::StateIcon),
-                ResolvedToken::unstyled(ResolvedTokenKind::Workspace("feature".into())),
-            ]]
+            vec![
+                vec![
+                    ResolvedToken::unstyled(ResolvedTokenKind::StateIcon),
+                    ResolvedToken::unstyled(ResolvedTokenKind::Workspace("feature".into())),
+                ],
+                vec![],
+            ]
         );
     }
 
