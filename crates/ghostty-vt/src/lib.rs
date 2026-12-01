@@ -497,12 +497,27 @@ type WritePtyCallback = dyn FnMut(&[u8]) + Send;
 
 const MAX_CLIPBOARD_BYTES: usize = 192 * 1024;
 
+/// Owned data from a validated explicit OSC 5522 read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardReadRequest {
+    pub id: Option<String>,
+    pub primary: bool,
+    pub mime_list: String,
+}
+
+struct ClipboardReadCapture {
+    max_id_bytes: usize,
+    max_mime_list_bytes: usize,
+    pending: Vec<ClipboardReadRequest>,
+}
+
 #[derive(Default)]
 struct TerminalCallbackState {
     write_pty: Option<Box<WritePtyCallback>>,
     bell_count: u16,
     pwd_changes: Vec<Vec<u8>>,
     clipboard_writes: Vec<Vec<u8>>,
+    clipboard_reads: Option<ClipboardReadCapture>,
     size_report: ffi::GhosttySizeReportSize,
     color_scheme: Option<ColorScheme>,
 }
@@ -572,6 +587,46 @@ unsafe extern "C" fn write_pty_trampoline(
         unsafe { slice::from_raw_parts(data, len) }
     };
     callback(bytes);
+}
+
+unsafe extern "C" fn clipboard_read_request_trampoline(
+    _terminal: ffi::GhosttyTerminal,
+    userdata: *mut c_void,
+    id: ffi::GhosttyString,
+    primary: bool,
+    mime_list: ffi::GhosttyString,
+) -> bool {
+    // SAFETY: userdata is the TerminalCallbackState installed with this terminal.
+    let Some(state) = (unsafe { userdata.cast::<TerminalCallbackState>().as_mut() }) else {
+        return false;
+    };
+    let Some(capture) = state.clipboard_reads.as_mut() else {
+        return false;
+    };
+    if id.len > capture.max_id_bytes || mime_list.len > capture.max_mime_list_bytes {
+        return false;
+    }
+
+    // SAFETY: both strings are borrowed from libghostty for this callback only.
+    let (Some(id), Some(mime_list)) = (unsafe { (borrowed_bytes(id), borrowed_bytes(mime_list)) })
+    else {
+        return false;
+    };
+    if !id
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"-_+.".contains(byte))
+    {
+        return false;
+    }
+    let (Ok(id), Ok(mime_list)) = (std::str::from_utf8(id), std::str::from_utf8(mime_list)) else {
+        return false;
+    };
+    capture.pending.push(ClipboardReadRequest {
+        id: (!id.is_empty()).then(|| id.to_owned()),
+        primary,
+        mime_list: mime_list.to_owned(),
+    });
+    true
 }
 
 unsafe extern "C" fn clipboard_write_trampoline(
@@ -1171,6 +1226,37 @@ impl Terminal {
 
     pub fn take_clipboard_writes(&mut self) -> Vec<Vec<u8>> {
         mem::take(&mut self.callback_state.clipboard_writes)
+    }
+
+    /// Capture explicit OSC 5522 reads instead of generating a synchronous
+    /// response. The caller must drain the requests and answer them out of band.
+    pub fn enable_clipboard_read_requests(
+        &mut self,
+        max_id_bytes: usize,
+        max_mime_list_bytes: usize,
+    ) -> Result<(), Error> {
+        unsafe {
+            ffi::ghostty_terminal_set(
+                self.raw,
+                ffi::GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_KITTY_CLIPBOARD_READ_REQUEST,
+                (clipboard_read_request_trampoline as *const ()).cast(),
+            )
+            .into_result()?;
+        }
+        self.callback_state.clipboard_reads = Some(ClipboardReadCapture {
+            max_id_bytes,
+            max_mime_list_bytes,
+            pending: Vec::new(),
+        });
+        Ok(())
+    }
+
+    pub fn take_clipboard_read_requests(&mut self) -> Vec<ClipboardReadRequest> {
+        self.callback_state
+            .clipboard_reads
+            .as_mut()
+            .map(|capture| mem::take(&mut capture.pending))
+            .unwrap_or_default()
     }
 
     pub fn mode_get(&self, mode: u16) -> Result<bool, Error> {

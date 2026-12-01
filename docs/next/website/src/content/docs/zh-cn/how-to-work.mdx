@@ -79,7 +79,7 @@ herdr --remote ssh://you@server:2222
 
 远程服务器保持窗格运行，并通过 SSH 发送终端内容和会话状态。本地 Herdr 使用本地主题和显示设置绘制 UI。
 
-想让远程会话用起来像本地时,用这条路径。客户端运行在你的机器上,所以图像剪贴板粘贴等本地桌面功能可以桥接到远程服务器。如果你先 SSH 再在服务器上运行 `herdr`,Herdr 就完全运行在那台服务器上,无法读取你本地桌面的剪贴板。
+想让远程会话用起来像本地时,用这条路径。客户端运行在你的机器上,所以图像剪贴板粘贴等本地桌面功能可以桥接到远程服务器。如果先 SSH 再在服务器上运行 `herdr`,Herdr 无法调用你本地桌面的剪贴板 API。
 
 对于经常连接的目标,把主机写进 SSH 配置:
 
@@ -101,3 +101,14 @@ herdr --remote workbox
 本地工作用 `herdr`。想让 Herdr 在远程 shell 上表现得像 tmux,或者在用手机 SSH 客户端时,用 `ssh you@server` 再 `herdr`。需要通过本地 UI 操作一个远程会话并粘贴本地剪贴板图像时，使用 `herdr --remote <host>`。要在同一窗口使用 Local 和多台 SSH 机器，可通过 `herdr machine add <host> --label <label>` 保存目标；参见[连接机器](/zh-cn/docs/connecting-machines/)。
 
 关于远程引导细节、命名远程会话、自定义二进制和直接终端附加,参见[持久化与远程访问](/zh-cn/docs/persistence-remote/)。
+
+## 从 Kitty 接收剪贴板内容
+
+在 Kitty 中运行 Herdr 客户端时，可以在当前聚焦的窗格中使用 `kitten` 将剪贴板内容保存到文件：
+
+```bash
+kitten clipboard --get-clipboard received.png
+kitten clipboard --get-clipboard received.txt
+```
+
+根据剪贴板中的数据类型选择文件名。读取遵循 Kitty 的剪贴板权限设置；如有提示，请在 Kitty 中确认。这是显式读取，不是 Kitty 的粘贴快捷键，也不是 Herdr 的图片路径粘贴。

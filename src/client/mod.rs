@@ -16,6 +16,8 @@ mod attach;
 mod catalog_reload;
 mod clipboard_forwarding;
 mod clipboard_images;
+#[cfg(unix)]
+mod clipboard_read;
 mod config_reload;
 #[cfg(unix)]
 mod direct_graphics;
@@ -228,6 +230,8 @@ fn run_client_with_mode(
         mouse_capture_active: mouse_capture,
         host_escape_disambiguation_active: false,
         host_sgr_pixel_mouse: None,
+        #[cfg(unix)]
+        host_clipboard_read: false,
         initial_host_input: Vec::new(),
         endpoint_keybindings,
         remote_image_paste_key,
@@ -282,6 +286,10 @@ fn run_client_with_mode(
     loop_config.host_escape_disambiguation_active =
         terminal_guard.host_escape_disambiguation_active();
     loop_config.host_sgr_pixel_mouse = terminal_guard.host_sgr_pixel_mouse();
+    #[cfg(unix)]
+    {
+        loop_config.host_clipboard_read = terminal_guard.host_clipboard_read();
+    }
     loop_config.initial_host_input = terminal_guard.take_buffered_host_input();
 
     let shell_surface_size = loop_config
@@ -572,6 +580,10 @@ async fn run_client_loop(
         .lock()
         .map(|matcher| matcher.active_handle())
         .unwrap_or_default();
+    #[cfg(unix)]
+    let host_clipboard_read = config.host_clipboard_read && state.shell.is_some();
+    #[cfg(unix)]
+    let intercept_host_clipboard = state.attach_escape.is_none();
     std::thread::spawn(move || {
         input::stdin_reader_loop(
             stdin_tx,
@@ -587,6 +599,10 @@ async fn run_client_loop(
             stdin_direct_response,
             #[cfg(unix)]
             stdin_direct_response_active,
+            #[cfg(unix)]
+            host_clipboard_read,
+            #[cfg(unix)]
+            intercept_host_clipboard,
         );
     });
 
@@ -651,6 +667,14 @@ async fn run_client_loop(
     } else {
         endpoint::EndpointRegistry::empty()
     };
+    #[cfg(unix)]
+    let mut clipboard_reads = clipboard_read::Relay::default();
+    #[cfg(unix)]
+    clipboard_read::advertise(
+        &mut write_stream,
+        &endpoint::ClientEndpointId::Local,
+        host_clipboard_read,
+    );
     let mut supervisors =
         endpoint::EndpointSupervisors::new(&endpoint_catalog.ssh, std::time::Instant::now());
     if federated {
@@ -1058,6 +1082,10 @@ async fn run_client_loop(
                 }
             }
             #[cfg(unix)]
+            ClientLoopEvent::HostClipboardReply(reply) => {
+                clipboard_reads.reply(&mut write_stream, reply, now);
+            }
+            #[cfg(unix)]
             ClientLoopEvent::DirectGraphicsResponse(response) => {
                 let pending_key = state
                     .pending_surface_graphics
@@ -1422,6 +1450,8 @@ async fn run_client_loop(
                         negotiation,
                         false,
                     );
+                    #[cfg(unix)]
+                    clipboard_read::advertise(&mut write_stream, &endpoint_id, host_clipboard_read);
                     if let Some(frame) = frame {
                         state.present_frame(frame);
                     }
@@ -2109,6 +2139,22 @@ async fn run_client_loop(
                         }
                     }
                     ServerMessage::EndpointControl { kind, data } => {
+                        #[cfg(unix)]
+                        if kind == crate::protocol::clipboard::REQUEST_KIND {
+                            let host_available = host_clipboard_read
+                                && !state.presentation_frozen
+                                && write_stream.active_surface_available()
+                                && graphics_owner_is_active(&state, &write_stream, &endpoint_id);
+                            clipboard_reads.request(
+                                &mut write_stream,
+                                &endpoint_id,
+                                generation,
+                                &data,
+                                now,
+                                host_available,
+                            );
+                            continue;
+                        }
                         if kind == crate::protocol::endpoint::PRESENTATION_EFFECTS_READY_KIND {
                             let progress = pending_activation.as_mut().map(|activation| {
                                 activation.receive_presentation_effects_ready(

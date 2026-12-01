@@ -2932,6 +2932,16 @@ pub type GhosttyTerminalClipboardReadFn = ::std::option::Option<
         read: *const GhosttyClipboardRead,
     ),
 >;
+#[doc = " Accept a validated Kitty clipboard (OSC 5522) read for asynchronous\n handling. The sanitized ID (empty when absent) and original base64 MIME\n list are borrowed until the callback returns. Return true only if the\n caller takes responsibility for sending a reply to the program on the\n PTY. Return false to fall through to normal clipboard handling.\n\n This does not run for OSC 52 reads, nor does it enable Kitty paste\n events (mode 5522).\n\n @ingroup terminal"]
+pub type GhosttyTerminalKittyClipboardReadRequestFn = ::std::option::Option<
+    unsafe extern "C" fn(
+        terminal: GhosttyTerminal,
+        userdata: *mut ::std::os::raw::c_void,
+        id: GhosttyString,
+        primary: bool,
+        mime_list: GhosttyString,
+    ) -> bool,
+>;
 #[doc = " A request to show a desktop notification.\n\n This is a sized struct. The callback must only access fields present in the\n size reported by `size`. Both strings are borrowed and valid only for the\n duration of the callback.\n\n @ingroup terminal"]
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -3198,6 +3208,9 @@ pub const GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES: GhosttyT
 pub const GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_TERMINFO_NAME: GhosttyTerminalOption = 37;
 #[doc = " Callback invoked when the running program requests clipboard contents\n via OSC 52 with a \"?\" payload or a Kitty clipboard (OSC 5522) read. The\n read is synchronous and must be answered before the callback returns.\n Set to NULL (the default) to ignore OSC 52 read requests and refuse\n OSC 5522 reads with EPERM.\n\n Input type: GhosttyTerminalClipboardReadFn"]
 pub const GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ: GhosttyTerminalOption = 38;
+#[doc = " Optional asynchronous OSC 5522 read handoff callback. NULL disables.\n\n Input type: GhosttyTerminalKittyClipboardReadRequestFn"]
+pub const GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_KITTY_CLIPBOARD_READ_REQUEST:
+    GhosttyTerminalOption = 42;
 #[doc = " Set the maximum total decoded bytes a single Kitty clipboard protocol\n (OSC 5522) write transaction may accumulate. The limit is captured\n when a transaction begins; an in-flight transaction keeps the limit\n it started with.\n\n Data beyond the limit fails the whole transaction with EFBIG. The\n transaction is discarded, later write-related packets are ignored\n until a new write begins, and nothing reaches the clipboard write\n callback.\n\n Transactions are buffered in memory, so this limit bounds how much\n memory a single write can make the terminal allocate. Pass SIZE_MAX\n to remove the limit. A NULL value pointer reverts to the built-in\n default of 64MiB, the minimum required by the protocol.\n\n This limit doesn't apply to OSC 52 writes, which are bounded by the\n maximum length of an escape sequence instead.\n\n Input type: size_t*"]
 pub const GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES:
     GhosttyTerminalOption = 39;

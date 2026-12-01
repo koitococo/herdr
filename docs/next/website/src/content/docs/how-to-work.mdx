@@ -79,7 +79,7 @@ herdr --remote ssh://you@server:2222
 
 The remote server keeps the panes running and sends their terminal content and session state over SSH. Your local Herdr draws the UI using your local theme and presentation settings.
 
-Use this path when you want the remote session to feel local. The client runs on your machine, so local desktop features such as image clipboard paste can be bridged to the remote server. If you SSH first and run `herdr` on the server, Herdr runs entirely on that server and cannot read your local desktop clipboard.
+Use this path when you want the remote session to feel local. The client runs on your machine, so local desktop features such as image clipboard paste can be bridged to the remote server. If you SSH first and run `herdr` on the server, Herdr cannot access your local desktop clipboard APIs.
 
 For repeat targets, put the host in your SSH config:
 
@@ -101,3 +101,14 @@ herdr --remote workbox
 Use `herdr` for local work. Use `ssh you@server` then `herdr` when you want Herdr to behave like tmux on that remote shell or when you are using a phone SSH client. Use `herdr --remote <host>` for a local UI attached to one remote session, including local clipboard image paste. To keep Local and several SSH machines in one window, save them with `herdr machine add <host> --label <label>`; see [Connecting machines](/docs/connecting-machines/).
 
 For remote bootstrap details, named remote sessions, custom binaries, and direct terminal attach, see [Persistence and remote access](/docs/persistence-remote/).
+
+## Receive clipboard data from Kitty
+
+When the Herdr client runs in Kitty, run `kitten` in the focused pane to save the clipboard contents to a file:
+
+```bash
+kitten clipboard --get-clipboard received.png
+kitten clipboard --get-clipboard received.txt
+```
+
+Choose the filename for the type of data on the clipboard. Kitty applies its usual clipboard permission policy; approve the read in Kitty if it prompts you. This is an explicit read, separate from Kitty's paste shortcut and Herdr's image-path paste.

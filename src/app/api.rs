@@ -108,6 +108,15 @@ impl App {
             }
             ev => ev,
         };
+        if let AppEvent::ClipboardRead { pane_id, request } = &ev {
+            // Direct App drains have no client-local clipboard route.
+            if let Some((_, pane)) = self.find_pane(*pane_id) {
+                if let Some(runtime) = self.terminal_runtimes.get(&pane.attached_terminal_id) {
+                    runtime.write_clipboard_response(request.denial());
+                }
+            }
+            return Vec::new();
+        }
         if matches!(
             &ev,
             AppEvent::TerminalBell { .. } | AppEvent::ClipboardWrite { .. }

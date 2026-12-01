@@ -255,6 +255,7 @@ const Effects = struct {
     pwd_changed: ?PwdChangedFn = null,
     progress_report: ?ProgressReportFn = null,
     size_cb: ?SizeFn = null,
+    kitty_clipboard_read_request: ?KittyClipboardReadRequestFn = null,
     clipboard_write: ?ClipboardWriteFn = null,
     clipboard_read: ?ClipboardReadFn = null,
     unknown_sequence: ?UnknownSequenceFn = null,
@@ -306,6 +307,20 @@ const Effects = struct {
     /// is borrowed for the callback duration and must be answered through
     /// its reply function before the callback returns.
     pub const ClipboardReadFn = *const fn (Terminal, ?*anyopaque, *const ClipboardRead) callconv(lib.calling_conv) void;
+
+    /// C function pointer type for the asynchronous OSC 5522 read handoff.
+    pub const KittyClipboardReadRequestFn = *const fn (Terminal, ?*anyopaque, lib.String, bool, lib.String) callconv(lib.calling_conv) bool;
+
+    fn kittyClipboardReadRequestTrampoline(
+        handler: *Handler,
+        id: []const u8,
+        primary: bool,
+        mime_list: []const u8,
+    ) bool {
+        const wrapper = TerminalWrapper.fromHandler(handler);
+        const func = wrapper.effects.kitty_clipboard_read_request orelse return false;
+        return func(@ptrCast(wrapper), wrapper.effects.userdata, .init(id), primary, .init(mime_list));
+    }
 
     /// C function pointer type for the desktop_notification callback. The
     /// request and its strings are borrowed for the callback duration.
@@ -1181,6 +1196,7 @@ pub const Option = enum(c_int) {
     mode = 34,
     unknown_sequence = 35,
     unknown_max_bytes = 36,
+    kitty_clipboard_read_request = 42,
     terminfo_name = 37,
     clipboard_read = 38,
     clipboard_write_max_bytes = 39,
@@ -1205,6 +1221,7 @@ pub const Option = enum(c_int) {
             .size_cb => ?Effects.SizeFn,
             .clipboard_write => ?Effects.ClipboardWriteFn,
             .clipboard_read => ?Effects.ClipboardReadFn,
+            .kitty_clipboard_read_request => ?Effects.KittyClipboardReadRequestFn,
             .unknown_sequence => ?Effects.UnknownSequenceFn,
             .title, .pwd, .terminfo_name => ?*const lib.String,
             .color_foreground, .color_background, .color_cursor => ?*const color.RGB.C,
@@ -1296,6 +1313,13 @@ fn setTyped(
             wrapper.effects.clipboard_read = value;
             wrapper.stream.handler.effects.clipboard_read = if (value != null)
                 &Effects.clipboardReadTrampoline
+            else
+                null;
+        },
+        .kitty_clipboard_read_request => {
+            wrapper.effects.kitty_clipboard_read_request = value;
+            wrapper.stream.handler.effects.kitty_clipboard_read_request = if (value != null)
+                &Effects.kittyClipboardReadRequestTrampoline
             else
                 null;
         },

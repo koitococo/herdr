@@ -1,5 +1,6 @@
 //! Shared wire protocol and presentation encoding code.
 
+pub(crate) mod clipboard;
 pub mod endpoint;
 pub(crate) mod render_ansi;
 pub(crate) mod surface_delta;

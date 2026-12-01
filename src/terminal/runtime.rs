@@ -517,6 +517,10 @@ impl TerminalRuntime {
         self.0.try_send_bytes(bytes)
     }
 
+    pub(crate) fn write_clipboard_response(&self, bytes: Bytes) {
+        self.0.write_clipboard_response(bytes);
+    }
+
     pub(crate) fn validate_input_submission(&self, bytes: &[u8]) -> std::io::Result<()> {
         self.0.validate_input_submission(bytes)
     }

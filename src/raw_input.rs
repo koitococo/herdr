@@ -56,6 +56,15 @@ pub(crate) const GHOSTTY_COLOR_SCHEME_DARK_REPORT: &[u8] = b"\x1b[?997;1n";
 pub(crate) const GHOSTTY_COLOR_SCHEME_LIGHT_REPORT: &[u8] = b"\x1b[?997;2n";
 const BRACKETED_PASTE_START: &[u8] = b"\x1b[200~";
 const BRACKETED_PASTE_END: &[u8] = b"\x1b[201~";
+const HOST_CLIPBOARD_OSC_PREFIX: &[u8] = b"\x1b]5522;";
+
+/// Accept a single framed OSC 5522 string, never text inside a paste.
+#[cfg(unix)]
+pub(crate) fn host_clipboard_osc_body(data: &[u8]) -> Option<&[u8]> {
+    let body = data.strip_prefix(HOST_CLIPBOARD_OSC_PREFIX)?;
+    body.strip_suffix(b"\x1b\\")
+        .or_else(|| body.strip_suffix(b"\x07"))
+}
 
 /// Returns the UTF-8 payload when `data` is exactly one complete bracketed paste.
 pub(crate) fn complete_text_bracketed_paste(data: &[u8]) -> Option<&str> {
@@ -224,6 +233,8 @@ pub(crate) struct RawInputByteFramer {
     host_color_scheme_change_tracking: bool,
     host_appearance_query_on_focus: bool,
     split_coalesced_escape: bool,
+    #[cfg(unix)]
+    host_clipboard_replies: bool,
     #[cfg(unix)]
     host_escape_disambiguation_active: bool,
     #[cfg(unix)]
@@ -419,6 +430,11 @@ impl RawInputByteFramer {
         self.host_escape_disambiguation_active = active;
     }
 
+    #[cfg(unix)]
+    pub(crate) fn enable_host_clipboard_replies(&mut self) {
+        self.host_clipboard_replies = true;
+    }
+
     /// Pending bytes that could still be a key on their own: a lone ESC or ESC
     /// plus one introducer. Legacy hosts send those for Escape and Alt+key, and
     /// host text bindings (e.g. Ghostty `text:\x1bO`) send them even when the
@@ -435,6 +451,10 @@ impl RawInputByteFramer {
     pub(crate) fn idle_flush_timeout_ms(&self, host_mouse_capture_active: bool) -> i32 {
         if self.buffer.is_empty() {
             return RAW_INPUT_IDLE_FLUSH_TIMEOUT_MS;
+        }
+        #[cfg(unix)]
+        if self.host_clipboard_replies && self.buffer.as_slice() == b"\x1b]" {
+            return INCOMPLETE_SEQUENCE_FLUSH_TIMEOUT_MS;
         }
         // A reply Herdr asked for can split right after its introducer.
         if self.awaiting_host_reply() && matches!(self.buffer.as_slice(), b"\x1b[" | b"\x1b]") {
@@ -1026,6 +1046,11 @@ fn extract_one_event(buffer: &[u8]) -> Option<(RawInputEvent, usize)> {
                 .map(RawInputEvent::Mouse)
                 .unwrap_or(RawInputEvent::Unsupported);
             return Some((event, seq_len));
+        }
+        // The client consumes these separately. In particular, never log
+        // clipboard contents as unsupported escape sequences.
+        if buffer.starts_with(HOST_CLIPBOARD_OSC_PREFIX) || buffer.starts_with(b"\x1b[?5522;") {
+            return Some((RawInputEvent::Unsupported, seq_len));
         }
         let seq = std::str::from_utf8(&buffer[..seq_len]).ok()?;
 
