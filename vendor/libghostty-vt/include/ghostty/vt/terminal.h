@@ -853,10 +853,12 @@ typedef void (*GhosttyTerminalClipboardReadFn)(
 
 /**
  * Accept a validated Kitty clipboard (OSC 5522) read for asynchronous
- * handling. The sanitized ID (empty when absent) and original base64 MIME
- * list are borrowed until the callback returns. Return true only if the
- * caller takes responsibility for sending a reply to the program on the
- * PTY. Return false to fall through to normal clipboard handling.
+ * handling. The sanitized ID (empty when absent), original base64 MIME
+ * list, and optional decoded paste password (non-NULL only for a decoded
+ * name of "Paste event") are borrowed until the callback returns.
+ * Return true only if the caller takes responsibility for sending a reply
+ * to the program on the PTY. Return false to fall through to normal
+ * clipboard handling.
  *
  * This does not run for OSC 52 reads, nor does it enable Kitty paste
  * events (mode 5522).
@@ -868,7 +870,8 @@ typedef bool (*GhosttyTerminalKittyClipboardReadRequestFn)(
     void* userdata,
     GhosttyString id,
     bool primary,
-    GhosttyString mime_list);
+    GhosttyString mime_list,
+    const GhosttyString* paste_password);
 
 /**
  * A request to show a desktop notification.

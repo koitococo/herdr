@@ -197,6 +197,7 @@ pub const MODE_BRACKETED_PASTE: u16 = 2004;
 pub const MODE_SYNCHRONIZED_OUTPUT: u16 = 2026;
 pub const MODE_GRAPHEME_CLUSTER: u16 = 2027;
 pub const MODE_COLOR_SCHEME_REPORT: u16 = 2031;
+pub const MODE_KITTY_PASTE_EVENTS: u16 = 5522;
 // These are documented in vendor/libghostty-vt/include/ghostty/vt/terminal.h,
 // but the generated bindings do not currently expose named constants for them.
 const TERMINAL_DATA_COLOR_FOREGROUND: ffi::GhosttyTerminalData = 18;
@@ -497,17 +498,19 @@ type WritePtyCallback = dyn FnMut(&[u8]) + Send;
 
 const MAX_CLIPBOARD_BYTES: usize = 192 * 1024;
 
-/// Owned data from a validated explicit OSC 5522 read.
+/// Owned data from a validated OSC 5522 read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardReadRequest {
     pub id: Option<String>,
     pub primary: bool,
     pub mime_list: String,
+    pub paste_token: Option<String>,
 }
 
 struct ClipboardReadCapture {
     max_id_bytes: usize,
     max_mime_list_bytes: usize,
+    valid_paste_token: fn(&str) -> bool,
     pending: Vec<ClipboardReadRequest>,
 }
 
@@ -595,6 +598,7 @@ unsafe extern "C" fn clipboard_read_request_trampoline(
     id: ffi::GhosttyString,
     primary: bool,
     mime_list: ffi::GhosttyString,
+    paste_password: *const ffi::GhosttyString,
 ) -> bool {
     // SAFETY: userdata is the TerminalCallbackState installed with this terminal.
     let Some(state) = (unsafe { userdata.cast::<TerminalCallbackState>().as_mut() }) else {
@@ -621,10 +625,25 @@ unsafe extern "C" fn clipboard_read_request_trampoline(
     let (Ok(id), Ok(mime_list)) = (std::str::from_utf8(id), std::str::from_utf8(mime_list)) else {
         return false;
     };
+    // SAFETY: a non-null password points to a string borrowed for this callback.
+    let paste_token = if let Some(password) = unsafe { paste_password.as_ref() } {
+        use base64::Engine as _;
+        let Some(bytes) = (unsafe { borrowed_bytes(*password) }) else {
+            return false;
+        };
+        let token = base64::engine::general_purpose::STANDARD.encode(bytes);
+        if !(capture.valid_paste_token)(&token) {
+            return false;
+        }
+        Some(token)
+    } else {
+        None
+    };
     capture.pending.push(ClipboardReadRequest {
         id: (!id.is_empty()).then(|| id.to_owned()),
         primary,
         mime_list: mime_list.to_owned(),
+        paste_token,
     });
     true
 }
@@ -1228,12 +1247,13 @@ impl Terminal {
         mem::take(&mut self.callback_state.clipboard_writes)
     }
 
-    /// Capture explicit OSC 5522 reads instead of generating a synchronous
+    /// Capture OSC 5522 reads instead of generating a synchronous
     /// response. The caller must drain the requests and answer them out of band.
     pub fn enable_clipboard_read_requests(
         &mut self,
         max_id_bytes: usize,
         max_mime_list_bytes: usize,
+        valid_paste_token: fn(&str) -> bool,
     ) -> Result<(), Error> {
         unsafe {
             ffi::ghostty_terminal_set(
@@ -1246,6 +1266,7 @@ impl Terminal {
         self.callback_state.clipboard_reads = Some(ClipboardReadCapture {
             max_id_bytes,
             max_mime_list_bytes,
+            valid_paste_token,
             pending: Vec::new(),
         });
         Ok(())

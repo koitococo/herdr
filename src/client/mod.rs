@@ -584,6 +584,12 @@ async fn run_client_loop(
     let host_clipboard_read = config.host_clipboard_read && state.shell.is_some();
     #[cfg(unix)]
     let intercept_host_clipboard = state.attach_escape.is_none();
+    #[cfg(unix)]
+    let mut clipboard_reads =
+        clipboard_read::Relay::new(host_clipboard_read && intercept_host_clipboard)
+            .map_err(ClientError::ConnectionFailed)?;
+    #[cfg(unix)]
+    let host_paste_epoch = clipboard_reads.paste_epoch();
     std::thread::spawn(move || {
         input::stdin_reader_loop(
             stdin_tx,
@@ -603,6 +609,8 @@ async fn run_client_loop(
             host_clipboard_read,
             #[cfg(unix)]
             intercept_host_clipboard,
+            #[cfg(unix)]
+            host_paste_epoch,
         );
     });
 
@@ -667,8 +675,6 @@ async fn run_client_loop(
     } else {
         endpoint::EndpointRegistry::empty()
     };
-    #[cfg(unix)]
-    let mut clipboard_reads = clipboard_read::Relay::default();
     #[cfg(unix)]
     clipboard_read::advertise(
         &mut write_stream,
@@ -807,9 +813,24 @@ async fn run_client_loop(
         }
         let now = std::time::Instant::now();
         while let Some(event) = power_monitor.try_recv() {
+            #[cfg(unix)]
+            clipboard_reads
+                .power_event(event)
+                .map_err(ClientError::ConnectionFailed)?;
             if supervisors.host_power_event(event, now) {
                 write_stream.resume_health(now);
             }
+        }
+        #[cfg(unix)]
+        {
+            let input_pane = state.shell.as_ref().and_then(|shell| {
+                (!state.presentation_frozen && shell.endpoint_is_active(write_stream.active_id()))
+                    .then(|| shell.clipboard_paste_pane())
+                    .flatten()
+            });
+            clipboard_reads
+                .reconcile_paste(&write_stream, input_pane, now)
+                .map_err(ClientError::ConnectionFailed)?;
         }
         if let Some(shell) = state.shell.as_mut() {
             for endpoint_id in shell.take_machine_retries() {
@@ -884,6 +905,10 @@ async fn run_client_loop(
 
         match event {
             ClientLoopEvent::HostPower(event) => {
+                #[cfg(unix)]
+                clipboard_reads
+                    .power_event(event)
+                    .map_err(ClientError::ConnectionFailed)?;
                 if supervisors.host_power_event(event, now) {
                     write_stream.resume_health(now);
                 }
@@ -1084,6 +1109,10 @@ async fn run_client_loop(
             #[cfg(unix)]
             ClientLoopEvent::HostClipboardReply(reply) => {
                 clipboard_reads.reply(&mut write_stream, reply, now);
+            }
+            #[cfg(unix)]
+            ClientLoopEvent::HostClipboardPaste { epoch, packet } => {
+                clipboard_reads.paste_packet(&mut write_stream, epoch, packet, now);
             }
             #[cfg(unix)]
             ClientLoopEvent::DirectGraphicsResponse(response) => {
@@ -2139,6 +2168,11 @@ async fn run_client_loop(
                         }
                     }
                     ServerMessage::EndpointControl { kind, data } => {
+                        #[cfg(unix)]
+                        if kind == crate::protocol::clipboard::PASTE_TARGET_KIND {
+                            clipboard_reads.project(&write_stream, &endpoint_id, generation, &data);
+                            continue;
+                        }
                         #[cfg(unix)]
                         if kind == crate::protocol::clipboard::REQUEST_KIND {
                             let host_available = host_clipboard_read

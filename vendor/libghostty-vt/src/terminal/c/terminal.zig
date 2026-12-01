@@ -309,17 +309,26 @@ const Effects = struct {
     pub const ClipboardReadFn = *const fn (Terminal, ?*anyopaque, *const ClipboardRead) callconv(lib.calling_conv) void;
 
     /// C function pointer type for the asynchronous OSC 5522 read handoff.
-    pub const KittyClipboardReadRequestFn = *const fn (Terminal, ?*anyopaque, lib.String, bool, lib.String) callconv(lib.calling_conv) bool;
+    pub const KittyClipboardReadRequestFn = *const fn (Terminal, ?*anyopaque, lib.String, bool, lib.String, ?*const lib.String) callconv(lib.calling_conv) bool;
 
     fn kittyClipboardReadRequestTrampoline(
         handler: *Handler,
         id: []const u8,
         primary: bool,
         mime_list: []const u8,
+        paste_password: ?[]const u8,
     ) bool {
         const wrapper = TerminalWrapper.fromHandler(handler);
         const func = wrapper.effects.kitty_clipboard_read_request orelse return false;
-        return func(@ptrCast(wrapper), wrapper.effects.userdata, .init(id), primary, .init(mime_list));
+        const password = if (paste_password) |value| lib.String.init(value) else null;
+        return func(
+            @ptrCast(wrapper),
+            wrapper.effects.userdata,
+            .init(id),
+            primary,
+            .init(mime_list),
+            if (password) |*value| value else null,
+        );
     }
 
     /// C function pointer type for the desktop_notification callback. The

@@ -1,5 +1,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -169,6 +170,7 @@ pub(crate) struct ProcessBytesResult {
     pub terminal_bells: u16,
     pub clipboard_writes: Vec<Vec<u8>>,
     pub clipboard_reads: Vec<crate::ghostty::ClipboardReadRequest>,
+    pub clipboard_paste_mode_changed: bool,
     pub reported_cwd: Option<std::path::PathBuf>,
     pub terminal_responses: Vec<Bytes>,
 }
@@ -193,6 +195,7 @@ pub(crate) struct GhosttyPaneTerminal {
     #[cfg(all(test, unix))]
     pub(super) detection_text_reads: std::sync::atomic::AtomicUsize,
     key_encoder: Mutex<crate::ghostty::KeyEncoder>,
+    kitty_paste_enabled: AtomicBool,
     pending_pty_responses: Arc<Mutex<Vec<Bytes>>>,
 }
 
@@ -440,6 +443,10 @@ impl PaneTerminal {
 
     pub fn bracketed_paste_enabled(&self) -> bool {
         self.ghostty.bracketed_paste_enabled()
+    }
+
+    pub fn kitty_paste_enabled(&self) -> bool {
+        self.ghostty.kitty_paste_enabled()
     }
 
     pub fn focus_reporting_enabled(&self) -> bool {
@@ -1151,6 +1158,12 @@ fn text_fingerprint(text: &str) -> u64 {
     hasher.finish()
 }
 
+fn kitty_paste_mode(terminal: &crate::ghostty::Terminal) -> bool {
+    terminal
+        .mode_get(crate::ghostty::MODE_KITTY_PASTE_EVENTS)
+        .unwrap_or(false)
+}
+
 impl GhosttyPaneTerminal {
     pub fn new(
         mut terminal: crate::ghostty::Terminal,
@@ -1166,7 +1179,11 @@ impl GhosttyPaneTerminal {
             })
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         terminal
-            .enable_clipboard_read_requests(128, crate::protocol::clipboard::MAX_MIME_LIST)
+            .enable_clipboard_read_requests(
+                128,
+                crate::protocol::clipboard::MAX_MIME_LIST,
+                crate::protocol::clipboard::valid_paste_token,
+            )
             .map_err(|e| std::io::Error::other(e.to_string()))?;
 
         let render_state =
@@ -1181,6 +1198,7 @@ impl GhosttyPaneTerminal {
             crate::ghostty::KeyEncoder::new().map_err(|e| std::io::Error::other(e.to_string()))?;
         configure_key_encoder(&mut key_encoder, &terminal);
         Ok(Self {
+            kitty_paste_enabled: AtomicBool::new(kitty_paste_mode(&terminal)),
             #[cfg(test)]
             scroll_metrics_reads: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(all(test, unix))]
@@ -1371,6 +1389,7 @@ impl GhosttyPaneTerminal {
                 terminal_bells: 0,
                 clipboard_writes: Vec::new(),
                 clipboard_reads: Vec::new(),
+                clipboard_paste_mode_changed: false,
                 reported_cwd: None,
                 terminal_responses: Vec::new(),
             };
@@ -1428,6 +1447,7 @@ impl GhosttyPaneTerminal {
         let terminal_bells = core.terminal.take_bell_count();
         let clipboard_writes = core.terminal.take_clipboard_writes();
         let clipboard_reads = core.terminal.take_clipboard_read_requests();
+        let clipboard_paste_mode_changed = self.update_kitty_paste_mode(&core.terminal);
         let reported_cwd = core
             .terminal
             .take_pwd_changes()
@@ -1491,6 +1511,7 @@ impl GhosttyPaneTerminal {
             terminal_bells,
             clipboard_writes,
             clipboard_reads,
+            clipboard_paste_mode_changed,
             reported_cwd,
             terminal_responses,
         }
@@ -1592,6 +1613,7 @@ impl GhosttyPaneTerminal {
         };
         core.kitty_keyboard.observe(ansi.as_bytes());
         core.terminal.write(ansi.as_bytes());
+        self.update_kitty_paste_mode(&core.terminal);
         #[cfg(windows)]
         windows_recent_fallback::update(&mut core);
         if let Ok(mut key_encoder) = self.key_encoder.lock() {
@@ -1855,6 +1877,21 @@ impl GhosttyPaneTerminal {
 
     pub fn bracketed_paste_enabled(&self) -> bool {
         self.mode_enabled(crate::ghostty::MODE_BRACKETED_PASTE)
+    }
+
+    pub fn kitty_paste_enabled(&self) -> bool {
+        self.kitty_paste_enabled.load(Ordering::Relaxed)
+    }
+
+    fn update_kitty_paste_mode(&self, terminal: &crate::ghostty::Terminal) -> bool {
+        // Mode updates are serialized by the terminal core lock. The atomic lets
+        // the headless server project the current mode without taking that lock.
+        let enabled = kitty_paste_mode(terminal);
+        if self.kitty_paste_enabled() == enabled {
+            return false;
+        }
+        self.kitty_paste_enabled.store(enabled, Ordering::Relaxed);
+        true
     }
 
     pub fn focus_reporting_enabled(&self) -> bool {
@@ -4305,15 +4342,73 @@ mod tests {
                     id: None,
                     primary: false,
                     mime_list: "Lg==".into(),
+                    paste_token: None,
                 },
                 crate::ghostty::ClipboardReadRequest {
                     id: Some("ab".into()),
                     primary: true,
                     mime_list: "dGV4dC9wbGFpbg==".into(),
+                    paste_token: None,
                 },
             ]
         );
         assert!(second.terminal_responses.is_empty());
+    }
+
+    #[test]
+    fn kitty_paste_mode_tracks_pane_requests_without_advertising_support() {
+        let (tx, _rx) = mpsc::channel(4);
+        let terminal = crate::ghostty::Terminal::new(80, 24, 100).unwrap();
+        let pane = GhosttyPaneTerminal::new(terminal, tx.clone()).unwrap();
+        let write = |bytes: &[u8]| pane.process_pty_bytes(PaneId::from_raw(1), 0, bytes, &tx);
+
+        assert!(!pane.kitty_paste_enabled());
+        assert!(!write(b"\x1b[?55").clipboard_paste_mode_changed);
+        let enabled = write(b"22h\x1b[?5522$p");
+        assert!(enabled.clipboard_paste_mode_changed);
+        assert!(pane.kitty_paste_enabled());
+        assert_eq!(
+            enabled.terminal_responses,
+            [Bytes::from_static(b"\x1b[?5522;0$y")]
+        );
+        assert!(!write(b"\x1b[?5522h").clipboard_paste_mode_changed);
+        assert!(write(b"\x1b[?5522l").clipboard_paste_mode_changed);
+        assert!(!pane.kitty_paste_enabled());
+        assert!(write(b"\x1b[?5522h").clipboard_paste_mode_changed);
+        assert!(write(b"\x1bc").clipboard_paste_mode_changed);
+        assert!(!pane.kitty_paste_enabled());
+    }
+
+    #[test]
+    fn clipboard_read_only_carries_a_valid_named_paste_token() {
+        let (tx, _rx) = mpsc::channel(4);
+        let terminal = crate::ghostty::Terminal::new(80, 24, 100).unwrap();
+        let pane = GhosttyPaneTerminal::new(terminal, tx.clone()).unwrap();
+        let write = |bytes: &[u8]| pane.process_pty_bytes(PaneId::from_raw(1), 0, bytes, &tx);
+
+        let paste =
+            write(b"\x1b]5522;type=read:name=UGFzdGUgZXZlbnQ=:pw=dG9rZW4=;dGV4dC9wbGFpbg==\x1b\\");
+        assert_eq!(paste.clipboard_reads.len(), 1);
+        assert_eq!(
+            paste.clipboard_reads[0].paste_token.as_deref(),
+            Some("dG9rZW4=")
+        );
+
+        let ordinary = write(b"\x1b]5522;type=read:name=b3RoZXI=:pw=dG9rZW4=;Lg==\x1b\\");
+        assert_eq!(ordinary.clipboard_reads.len(), 1);
+        assert_eq!(ordinary.clipboard_reads[0].paste_token, None);
+
+        let missing = write(b"\x1b]5522;type=read:name=UGFzdGUgZXZlbnQ=;Lg==\x1b\\");
+        assert!(missing.clipboard_reads.is_empty());
+        assert_eq!(
+            missing.terminal_responses,
+            [Bytes::from_static(
+                b"\x1b]5522;type=read:status=EPERM\x1b\\"
+            )]
+        );
+
+        let malformed = write(b"\x1b]5522;type=read:name=UGFzdGUgZXZlbnQ=:pw=!;Lg==\x1b\\");
+        assert!(malformed.clipboard_reads.is_empty());
     }
 
     #[test]

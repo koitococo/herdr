@@ -47,6 +47,7 @@ impl App {
                 self.handle_api_worktree_read_finished(*result);
                 changes_workspace
             }
+            AppEvent::ClipboardPasteModeChanged => false,
             ev @ AppEvent::TerminalBell { .. } => {
                 self.handle_internal_event(ev);
                 false
@@ -119,7 +120,9 @@ impl App {
         }
         if matches!(
             &ev,
-            AppEvent::TerminalBell { .. } | AppEvent::ClipboardWrite { .. }
+            AppEvent::TerminalBell { .. }
+                | AppEvent::ClipboardWrite { .. }
+                | AppEvent::ClipboardPasteModeChanged
         ) {
             return Vec::new();
         }

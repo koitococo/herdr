@@ -10,6 +10,11 @@ pub(super) enum ClientLoopEvent {
     DirectGraphicsResponse(direct_graphics::Response),
     #[cfg(unix)]
     HostClipboardReply(crate::protocol::clipboard::HostReply),
+    #[cfg(unix)]
+    HostClipboardPaste {
+        epoch: u64,
+        packet: crate::protocol::clipboard::PastePacket,
+    },
     #[cfg(windows)]
     StdinEvents(Vec<crate::protocol::ClientInputEvent>),
     #[cfg(windows)]

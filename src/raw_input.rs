@@ -58,7 +58,7 @@ const BRACKETED_PASTE_START: &[u8] = b"\x1b[200~";
 const BRACKETED_PASTE_END: &[u8] = b"\x1b[201~";
 const HOST_CLIPBOARD_OSC_PREFIX: &[u8] = b"\x1b]5522;";
 
-/// Accept a single framed OSC 5522 string, never text inside a paste.
+/// Extract one framed OSC 5522 reply or paste notification, never bracketed paste text.
 #[cfg(unix)]
 pub(crate) fn host_clipboard_osc_body(data: &[u8]) -> Option<&[u8]> {
     let body = data.strip_prefix(HOST_CLIPBOARD_OSC_PREFIX)?;

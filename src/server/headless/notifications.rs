@@ -307,6 +307,7 @@ impl HeadlessServer {
                 self.start_clipboard_read(pane_id, request);
                 return false;
             }
+            AppEvent::ClipboardPasteModeChanged => return false,
             ev => ev,
         };
         if let AppEvent::PaneDied { pane_id, .. } = &ev {

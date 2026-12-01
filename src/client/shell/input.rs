@@ -1133,6 +1133,19 @@ impl ClientShellState {
             .map(crate::protocol::ClientClipboardImageTarget::Pane)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn clipboard_paste_pane(&self) -> Option<&str> {
+        if self.overlay.is_some()
+            || self.mode != ClientShellMode::Terminal
+            || self.popup_pending
+            || self.popup_terminal_id.is_some()
+            || self.selection.is_some()
+        {
+            return None;
+        }
+        self.snapshot.as_deref()?.focused_pane_id.as_deref()
+    }
+
     /// The tracked press for a release. A press that arrived as text ("A") is
     /// reported released as its key ("a", shifted alternate "A"), possibly after
     /// Shift was let go, so the shifted alternate and the letter's other case

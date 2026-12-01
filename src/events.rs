@@ -184,6 +184,8 @@ pub enum AppEvent {
         pane_id: PaneId,
         request: crate::protocol::clipboard::PaneRequest,
     },
+    /// A pane changed its requested Kitty paste-event mode.
+    ClipboardPasteModeChanged,
     /// A pane child reported its shell current directory through terminal
     /// metadata such as OSC 7.
     TerminalCwdReported {
