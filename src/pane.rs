@@ -21,6 +21,7 @@ use tracing::{error, info, warn};
 use crate::detect::{Agent, AgentState};
 use crate::events::AppEvent;
 use crate::layout::PaneId;
+use crate::protocol::clipboard::PaneRequest;
 use crate::pty::actor::{PtyIoActor, PtyIoActorConfig, PtyIoActorHandle, PtyReadResult};
 use crate::render_signal::RenderSignal;
 
@@ -2281,6 +2282,25 @@ fn publish_terminal_bells(pane_id: PaneId, count: u16, events: &mpsc::Sender<App
     }
 }
 
+fn dispatch_clipboard_reads(
+    pane_id: PaneId,
+    reads: Vec<crate::ghostty::ClipboardReadRequest>,
+    events: &mpsc::Sender<AppEvent>,
+    terminal_responses: &mut Vec<Bytes>,
+) {
+    for read in reads {
+        let request = PaneRequest {
+            id: read.id,
+            primary: read.primary,
+            mime_list: read.mime_list,
+        };
+        match events.try_reserve() {
+            Ok(permit) => permit.send(AppEvent::ClipboardRead { pane_id, request }),
+            Err(_) => terminal_responses.push(request.denial()),
+        }
+    }
+}
+
 fn publish_reported_cwd(
     pane_id: PaneId,
     cwd: std::path::PathBuf,
@@ -2671,7 +2691,7 @@ impl PaneRuntime {
                 };
                 content_seq.fetch_add(1, Ordering::AcqRel);
                 let shell_pid = child_pid.load(Ordering::Acquire);
-                let result =
+                let mut result =
                     terminal.process_pty_bytes(pane_id, shell_pid, bytes, &response_writer);
                 content_seq.fetch_add(1, Ordering::Release);
                 drop(_content_write_guard);
@@ -2707,6 +2727,12 @@ impl PaneRuntime {
                         );
                     }
                 }
+                dispatch_clipboard_reads(
+                    pane_id,
+                    result.clipboard_reads,
+                    &read_events,
+                    &mut result.terminal_responses,
+                );
                 PtyReadResult {
                     terminal_responses: result.terminal_responses,
                 }
@@ -2888,7 +2914,7 @@ impl PaneRuntime {
                 };
                 content_seq.fetch_add(1, Ordering::AcqRel);
                 let shell_pid = child_pid.load(Ordering::Acquire);
-                let result =
+                let mut result =
                     terminal.process_pty_bytes(pane_id, shell_pid, bytes, &response_writer);
                 content_seq.fetch_add(1, Ordering::Release);
                 drop(_content_write_guard);
@@ -2926,6 +2952,12 @@ impl PaneRuntime {
                         );
                     }
                 }
+                dispatch_clipboard_reads(
+                    pane_id,
+                    result.clipboard_reads,
+                    &events,
+                    &mut result.terminal_responses,
+                );
                 PtyReadResult {
                     terminal_responses: result.terminal_responses,
                 }
@@ -3794,6 +3826,10 @@ impl PaneRuntime {
 
     pub fn try_send_bytes(&self, bytes: Bytes) -> Result<(), mpsc::error::TrySendError<Bytes>> {
         self.io.try_send_bytes(bytes)
+    }
+
+    pub(crate) fn write_clipboard_response(&self, bytes: Bytes) {
+        self.io.write_terminal_response(|| Some(bytes));
     }
 
     /// Preflight a complete API command without changing input queue semantics.

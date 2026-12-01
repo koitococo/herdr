@@ -76,6 +76,7 @@ use crate::server::terminal_attach::paste_payload_for_runtime;
 
 mod bootstrap;
 mod client_views;
+mod clipboard;
 mod endpoint_requests;
 mod lifecycle;
 mod native_graphics;
@@ -201,6 +202,7 @@ pub struct HeadlessServer {
     client_socket_path: PathBuf,
     client_socket_identity: SocketFileIdentity,
     clients: HashMap<u64, ClientConnection>,
+    clipboard_reads: clipboard::ClipboardReads,
     native_graphics: native_graphics::NativeGraphics,
     interactive_input_deadlines: HashMap<crate::layout::PaneId, Instant>,
     interactive_render_budget: Option<(Instant, u8)>,
@@ -358,6 +360,7 @@ impl HeadlessServer {
             client_socket_path: client_path,
             client_socket_identity,
             clients: HashMap::new(),
+            clipboard_reads: Default::default(),
             native_graphics: Default::default(),
             interactive_input_deadlines: HashMap::new(),
             interactive_render_budget: None,
@@ -516,6 +519,7 @@ impl HeadlessServer {
             }
 
             self.poll_pending_alt_screen_reads(now);
+            self.expire_clipboard_reads(now);
             if self.process_deferred_alt_screen_reads() {
                 needs_render = true;
                 needs_full_render = true;
@@ -620,6 +624,7 @@ impl HeadlessServer {
                 .pending_alt_screen_reads
                 .iter()
                 .map(|pending| pending.next_deadline())
+                .chain(self.clipboard_reads.deadline())
                 .fold(next_deadline, |deadline, pending| {
                     Some(deadline.map_or(pending, |current| current.min(pending)))
                 });
@@ -945,6 +950,7 @@ impl HeadlessServer {
 
     fn remove_client(&mut self, client_id: u64) -> bool {
         self.disconnect_native_graphics(client_id);
+        self.clipboard_host_changed(client_id, false);
         let disconnected_focus = self
             .clients
             .get(&client_id)
@@ -2636,6 +2642,17 @@ impl HeadlessServer {
                     },
                 );
                 navigation_changed | geometry_changed
+            }
+            ServerEvent::ClientClipboardReadHost {
+                client_id,
+                supported,
+            } => {
+                self.clipboard_host_changed(client_id, supported);
+                false
+            }
+            ServerEvent::ClientClipboardReadReply { client_id, reply } => {
+                self.handle_clipboard_reply(client_id, reply);
+                false
             }
             ServerEvent::ClientDetach { client_id } => {
                 info!(client_id, "client detached");

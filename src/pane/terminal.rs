@@ -172,6 +172,7 @@ pub(crate) struct ProcessBytesResult {
     pub terminal_title_changed: bool,
     pub terminal_bells: u16,
     pub clipboard_writes: Vec<Vec<u8>>,
+    pub clipboard_reads: Vec<crate::ghostty::ClipboardReadRequest>,
     pub reported_cwd: Option<std::path::PathBuf>,
     pub terminal_responses: Vec<Bytes>,
     pub program_status_reports: Vec<Option<ProgramStatus>>,
@@ -1241,6 +1242,9 @@ impl GhosttyPaneTerminal {
                 }
             })
             .map_err(|e| std::io::Error::other(e.to_string()))?;
+        terminal
+            .enable_clipboard_read_requests(128, crate::protocol::clipboard::MAX_MIME_LIST)
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
 
         let render_state =
             crate::ghostty::RenderState::new().map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -1443,6 +1447,7 @@ impl GhosttyPaneTerminal {
                 terminal_title_changed: false,
                 terminal_bells: 0,
                 clipboard_writes: Vec::new(),
+                clipboard_reads: Vec::new(),
                 reported_cwd: None,
                 terminal_responses: Vec::new(),
                 program_status_reports: Vec::new(),
@@ -1454,6 +1459,7 @@ impl GhosttyPaneTerminal {
         // Those effects must not be delivered as live pane output.
         let _ = core.terminal.take_bell_count();
         let _ = core.terminal.take_clipboard_writes();
+        let _ = core.terminal.take_clipboard_read_requests();
         let default_color_observation = core.default_color_tracker.observe(bytes);
         if shell_pid > 0 && default_color_observation {
             if let Some(owner_pgid) = current_transient_default_color_owner(shell_pid) {
@@ -1515,6 +1521,7 @@ impl GhosttyPaneTerminal {
         );
         let terminal_bells = core.terminal.take_bell_count();
         let clipboard_writes = core.terminal.take_clipboard_writes();
+        let clipboard_reads = core.terminal.take_clipboard_read_requests();
         let reported_cwd = core
             .terminal
             .take_pwd_changes()
@@ -1577,6 +1584,7 @@ impl GhosttyPaneTerminal {
             terminal_title_changed,
             terminal_bells,
             clipboard_writes,
+            clipboard_reads,
             reported_cwd,
             terminal_responses,
             program_status_reports,
@@ -4358,6 +4366,50 @@ mod tests {
         let result = pane.process_pty_bytes(PaneId::from_raw(1), 0, b"live output", &tx);
 
         assert!(result.clipboard_writes.is_empty());
+    }
+
+    #[test]
+    fn process_pty_bytes_captures_explicit_clipboard_reads_without_enabling_5522() {
+        let (tx, _rx) = mpsc::channel(4);
+        let terminal = crate::ghostty::Terminal::new(80, 24, 100).unwrap();
+        let pane = GhosttyPaneTerminal::new(terminal, tx.clone()).unwrap();
+        let pane_id = PaneId::from_raw(1);
+        pane.seed_history_ansi("\x1b]5522;type=read;Lg==\x1b\\");
+
+        let first = pane.process_pty_bytes(
+            pane_id,
+            0,
+            b"\x1b[?5522$p\x1b]52;c;?\x1b\\\x1b]5522;type=read;Lg",
+            &tx,
+        );
+        assert!(first.clipboard_reads.is_empty());
+        assert_eq!(
+            first.terminal_responses,
+            [Bytes::from_static(b"\x1b[?5522;0$y")]
+        );
+
+        let second = pane.process_pty_bytes(
+            pane_id,
+            0,
+            b"==\x1b\\\x1b]5522;type=read:loc=primary:id=a/b;dGV4dC9wbGFpbg==\x07\x1b]5522;type=read;!\x07",
+            &tx,
+        );
+        assert_eq!(
+            second.clipboard_reads,
+            [
+                crate::ghostty::ClipboardReadRequest {
+                    id: None,
+                    primary: false,
+                    mime_list: "Lg==".into(),
+                },
+                crate::ghostty::ClipboardReadRequest {
+                    id: Some("ab".into()),
+                    primary: true,
+                    mime_list: "dGV4dC9wbGFpbg==".into(),
+                },
+            ]
+        );
+        assert!(second.terminal_responses.is_empty());
     }
 
     #[test]

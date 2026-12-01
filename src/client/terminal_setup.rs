@@ -49,6 +49,7 @@ pub(super) fn setup_terminal_with_capabilities(
     let mut terminal_guard = TerminalGuard {
         host_escape_disambiguation_active: false,
         host_sgr_pixel_mouse: None,
+        host_clipboard_read: false,
         buffered_host_input: Vec::new(),
         reset_keyboard_enhancements: false,
         reset_modify_other_keys: false,
@@ -125,6 +126,7 @@ pub(super) fn setup_terminal_with_capabilities(
 
     terminal_guard.host_escape_disambiguation_active = host_probe.escape_disambiguation;
     terminal_guard.host_sgr_pixel_mouse = host_probe.sgr_pixel_mouse;
+    terminal_guard.host_clipboard_read = host_probe.clipboard_read;
     terminal_guard.buffered_host_input = buffered_host_input;
     Ok(terminal_guard)
 }
@@ -137,6 +139,7 @@ pub(super) fn should_enable_host_color_scheme_reports(enable_client_protocols: b
 pub(super) struct TerminalGuard {
     host_escape_disambiguation_active: bool,
     host_sgr_pixel_mouse: Option<bool>,
+    host_clipboard_read: bool,
     buffered_host_input: Vec<u8>,
     reset_keyboard_enhancements: bool,
     reset_modify_other_keys: bool,
@@ -160,6 +163,7 @@ struct HostKeyboardProbeResponses {
     flags: Option<u16>,
     sgr_pixel_mouse_status: Option<u8>,
     primary_device_attributes: bool,
+    clipboard_status: Option<u8>,
 }
 
 /// What the startup probe learned about the host terminal.
@@ -168,11 +172,12 @@ pub(super) struct HostTerminalProbe {
     pub(super) escape_disambiguation: bool,
     /// None when the host did not answer; exact pixel input stays disabled.
     pub(super) sgr_pixel_mouse: Option<bool>,
+    pub(super) clipboard_read: bool,
 }
 
 #[cfg(not(windows))]
 fn query_host_capabilities(query_keyboard: bool) -> (HostTerminalProbe, Vec<u8>) {
-    const FULL_QUERY: &[u8] = b"\x1b[?1016$p\x1b[?u\x1b[c";
+    const FULL_QUERY: &[u8] = b"\x1b[?1016$p\x1b[?5522$p\x1b[?u\x1b[c";
     const PIXEL_MOUSE_QUERY: &[u8] = b"\x1b[?1016$p\x1b[c";
 
     let mut buffered_input = Vec::new();
@@ -246,6 +251,7 @@ fn host_terminal_probe(responses: &HostKeyboardProbeResponses) -> HostTerminalPr
     HostTerminalProbe {
         escape_disambiguation: host_escape_disambiguation_confirmed(responses),
         sgr_pixel_mouse,
+        clipboard_read: matches!(responses.clipboard_status, Some(1 | 2)),
     }
 }
 
@@ -301,17 +307,22 @@ fn consume_host_keyboard_probe_responses(
             break;
         }
         let body = &buffered_input[start + 3..end];
-        // DECRPM: CSI ? 1016 ; Ps $ y.
+        // DECRPM: CSI ? mode ; Ps $ y.
         if buffered_input[end] == b'$' {
             let Some(&final_byte) = buffered_input.get(end + 1) else {
                 break;
             };
             if final_byte == b'y' {
-                if let Some(status) = parse_sgr_pixel_mouse_status(body) {
+                if let Some(status) = parse_private_mode_status(body, b"1016") {
                     responses.sgr_pixel_mouse_status = Some(status);
-                    buffered_input.drain(start..=end + 1);
+                } else if let Some(status) = parse_private_mode_status(body, b"5522") {
+                    responses.clipboard_status = Some(status);
+                } else {
+                    offset += 1;
                     continue;
                 }
+                buffered_input.drain(start..=end + 1);
+                continue;
             }
             offset += 1;
             continue;
@@ -347,9 +358,9 @@ fn consume_host_keyboard_probe_responses(
 }
 
 #[cfg(not(windows))]
-fn parse_sgr_pixel_mouse_status(body: &[u8]) -> Option<u8> {
+fn parse_private_mode_status(body: &[u8], mode: &[u8]) -> Option<u8> {
     let mut fields = body.split(|byte| *byte == b';');
-    (fields.next()? == b"1016").then_some(())?;
+    (fields.next()? == mode).then_some(())?;
     let status = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
     (fields.next().is_none() && status <= 4).then_some(status)
 }
@@ -811,6 +822,11 @@ impl TerminalGuard {
         self.host_sgr_pixel_mouse
     }
 
+    #[cfg(unix)]
+    pub(super) fn host_clipboard_read(&self) -> bool {
+        self.host_clipboard_read
+    }
+
     pub(super) fn take_buffered_host_input(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.buffered_host_input)
     }
@@ -973,6 +989,7 @@ mod tests {
         TerminalGuard {
             host_escape_disambiguation_active: kitty_confirmed,
             host_sgr_pixel_mouse: None,
+            host_clipboard_read: false,
             buffered_host_input: Vec::new(),
             reset_keyboard_enhancements: client_protocols,
             reset_modify_other_keys: modify_other_keys_sequence.is_some(),
@@ -1108,7 +1125,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn host_capability_probe_consumes_fragmented_responses_and_preserves_input() {
-        let stream = b"before\x1b[?1016;2$y-middle-\x1b[?7u-\x1b[?1;2cafter";
+        let stream = b"before\x1b[?1016;2$y-middle-\x1b[?5522;2$y\x1b[?7u-\x1b[?1;2cafter";
 
         for split in 1..stream.len() {
             let mut buffered = Vec::new();
@@ -1119,10 +1136,32 @@ mod tests {
             consume_host_keyboard_probe_responses(&mut buffered, &mut responses);
 
             assert_eq!(responses.sgr_pixel_mouse_status, Some(2), "split {split}");
+            assert!(
+                host_terminal_probe(&responses).clipboard_read,
+                "split {split}"
+            );
             assert_eq!(responses.flags, Some(7), "split {split}");
             assert!(responses.primary_device_attributes, "split {split}");
             assert_eq!(buffered, b"before-middle--after", "split {split}");
         }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn clipboard_capability_requires_a_recognized_host_mode_report() {
+        for (status, supported) in [(0, false), (1, true), (2, true), (3, false), (4, false)] {
+            let mut buffered = format!("\x1b[?5522;{status}$y").into_bytes();
+            let mut responses = HostKeyboardProbeResponses::default();
+            consume_host_keyboard_probe_responses(&mut buffered, &mut responses);
+            assert_eq!(host_terminal_probe(&responses).clipboard_read, supported);
+            assert!(buffered.is_empty());
+        }
+
+        let mut buffered = b"\x1b[200~\x1b[?5522;2$y\x1b[201~".to_vec();
+        let mut responses = HostKeyboardProbeResponses::default();
+        consume_host_keyboard_probe_responses(&mut buffered, &mut responses);
+        assert!(!host_terminal_probe(&responses).clipboard_read);
+        assert_eq!(buffered, b"\x1b[200~\x1b[?5522;2$y\x1b[201~");
     }
 
     #[cfg(not(windows))]

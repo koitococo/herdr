@@ -298,9 +298,19 @@ impl HeadlessServer {
     /// in the headless server — use this method instead.
     ///
     /// Returns true if the event changed visual state (requiring a re-render).
-    pub(super) fn handle_internal_event_with_forwarding(&mut self, mut ev: AppEvent) -> bool {
+    pub(super) fn handle_internal_event_with_forwarding(&mut self, ev: AppEvent) -> bool {
         if self.host_shutdown_requested() {
             return false;
+        }
+        let mut ev = match ev {
+            AppEvent::ClipboardRead { pane_id, request } => {
+                self.start_clipboard_read(pane_id, request);
+                return false;
+            }
+            ev => ev,
+        };
+        if let AppEvent::PaneDied { pane_id, .. } = &ev {
+            self.clipboard_reads.forget_pane(*pane_id);
         }
         let focus_response = match &mut ev {
             AppEvent::WorktreeAddFinished(result) => result

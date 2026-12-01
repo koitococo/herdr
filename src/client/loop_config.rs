@@ -275,6 +275,8 @@ pub(super) struct ClientLoopConfig {
     pub(super) pixel_geometry_fallback: bool,
     pub(super) host_escape_disambiguation_active: bool,
     pub(super) host_sgr_pixel_mouse: Option<bool>,
+    #[cfg(unix)]
+    pub(super) host_clipboard_read: bool,
     pub(super) initial_host_input: Vec<u8>,
     pub(super) mouse_capture_active: bool,
     pub(super) endpoint_keybindings: bool,

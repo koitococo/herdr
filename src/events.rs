@@ -185,6 +185,11 @@ pub enum AppEvent {
     /// A pane child emitted a valid OSC 52 clipboard write. The main loop
     /// re-emits it through herdr's own clipboard writer.
     ClipboardWrite { content: Vec<u8> },
+    /// A pane child requested an explicit OSC 5522 read.
+    ClipboardRead {
+        pane_id: PaneId,
+        request: crate::protocol::clipboard::PaneRequest,
+    },
     /// A pane child reported its shell current directory through terminal
     /// metadata such as OSC 7.
     TerminalCwdReported {

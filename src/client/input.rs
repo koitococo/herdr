@@ -47,6 +47,8 @@ pub fn stdin_reader_loop(
     initial_host_input: Vec<u8>,
     #[cfg(unix)] direct_response: Arc<std::sync::Mutex<super::direct_graphics::ResponseMatcher>>,
     #[cfg(unix)] direct_response_active: Arc<AtomicBool>,
+    #[cfg(unix)] host_clipboard_read: bool,
+    #[cfg(unix)] intercept_host_clipboard: bool,
 ) {
     #[cfg(windows)]
     {
@@ -73,6 +75,8 @@ pub fn stdin_reader_loop(
         initial_host_input,
         direct_response,
         direct_response_active,
+        host_clipboard_read,
+        intercept_host_clipboard,
     );
 }
 
@@ -89,12 +93,17 @@ fn unix_stdin_reader_loop(
     initial_host_input: Vec<u8>,
     direct_response: Arc<std::sync::Mutex<super::direct_graphics::ResponseMatcher>>,
     direct_response_active: Arc<AtomicBool>,
+    host_clipboard_read: bool,
+    intercept_host_clipboard: bool,
 ) {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
     let mut scratch = [0u8; 4096];
     let mut framer = crate::raw_input::RawInputByteFramer::for_host_input();
     framer.set_host_escape_disambiguation_active(host_escape_disambiguation_active);
+    if host_clipboard_read {
+        framer.enable_host_clipboard_replies();
+    }
     if host_color_query_sent {
         framer.host_color_query_sent();
         framer.enable_host_color_scheme_change_tracking();
@@ -120,6 +129,7 @@ fn unix_stdin_reader_loop(
             &mut pending_palette,
             sgr_pixels,
             last_geometry,
+            intercept_host_clipboard,
         ) {
             return;
         }
@@ -138,6 +148,7 @@ fn unix_stdin_reader_loop(
                 &mut pending_palette,
                 sgr_pixels,
                 last_geometry,
+                intercept_host_clipboard,
             ) || !flush_unix_palette_input(&event_tx, &mut pending_palette)
             {
                 return;
@@ -150,6 +161,7 @@ fn unix_stdin_reader_loop(
                     &mut pending_palette,
                     sgr_pixels,
                     last_geometry,
+                    intercept_host_clipboard,
                 )
             {
                 return;
@@ -224,6 +236,7 @@ fn unix_stdin_reader_loop(
                     &mut pending_palette,
                     sgr_pixels,
                     last_geometry,
+                    intercept_host_clipboard,
                 ) {
                     return;
                 }
@@ -245,6 +258,7 @@ fn unix_stdin_reader_loop(
                         &mut pending_palette,
                         sgr_pixels,
                         last_geometry,
+                        intercept_host_clipboard,
                     ) || !flush_unix_palette_input(&event_tx, &mut pending_palette)
                     {
                         return;
@@ -263,6 +277,7 @@ fn unix_stdin_reader_loop(
                             &mut pending_palette,
                             sgr_pixels,
                             last_geometry,
+                            intercept_host_clipboard,
                         ) {
                             return;
                         }
@@ -304,8 +319,28 @@ fn send_unix_input_chunks(
     pending_palette: &mut Vec<Vec<u8>>,
     sgr_pixels: bool,
     geometry: Option<crate::input::mouse::HostGeometry>,
+    intercept_host_clipboard: bool,
 ) -> bool {
     for data in chunks {
+        if intercept_host_clipboard {
+            if let Some(body) = crate::raw_input::host_clipboard_osc_body(&data) {
+                if let Some(reply) = std::str::from_utf8(body)
+                    .ok()
+                    .and_then(crate::protocol::clipboard::parse_host_reply)
+                {
+                    if event_tx
+                        .blocking_send(ClientLoopEvent::HostClipboardReply(reply))
+                        .is_err()
+                    {
+                        return false;
+                    }
+                }
+                continue;
+            }
+            if data.starts_with(b"\x1b[?5522;") && data.ends_with(b"$y") {
+                continue;
+            }
+        }
         let palette_response = std::str::from_utf8(&data)
             .ok()
             .and_then(crate::terminal_theme::parse_palette_color_response)
@@ -554,6 +589,7 @@ mod tests {
             &mut pending,
             false,
             None,
+            false,
         ));
         assert!(rx.try_recv().is_err());
 
@@ -619,6 +655,50 @@ mod tests {
         let mut framer = crate::raw_input::RawInputByteFramer::for_host_input();
         framer.set_host_escape_disambiguation_active(true);
         framer
+    }
+
+    #[test]
+    fn fragmented_host_clipboard_reply_never_becomes_stdin_input() {
+        let reply = b"\x1b]5522;type=read:status=DATA:id=h1:mime=dGV4dC9wbGFpbg==;aGVsbG8=\x1b\\";
+        let mut input = reply.to_vec();
+        let paste = b"\x1b[200~\x1b]5522;type=read:status=DONE:id=h1\x07\x1b[201~";
+        let osc52 = b"\x1b]52;c;aGVsbG8=\x07";
+        input.extend_from_slice(paste);
+        input.extend_from_slice(osc52);
+        input.extend_from_slice(b"x");
+
+        for split in 1..reply.len() {
+            let mut framer = confirmed_disambiguation_framer();
+            framer.enable_host_clipboard_replies();
+            assert!(framer.push(&input[..split]).is_empty());
+            let chunks = reader_chunks_across_gap(
+                &mut framer,
+                false,
+                std::time::Duration::from_millis(50),
+                &input[split..],
+            );
+            let (tx, mut rx) = mpsc::channel(8);
+            assert!(send_unix_input_chunks(
+                chunks,
+                &tx,
+                &mut Vec::new(),
+                false,
+                None,
+                true
+            ));
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(ClientLoopEvent::HostClipboardReply(reply))
+                    if reply.id == "h1" && reply.payload.as_deref() == Some("aGVsbG8=")
+            ));
+            for expected in [paste.as_slice(), osc52, b"x"] {
+                assert!(matches!(
+                    rx.try_recv(),
+                    Ok(ClientLoopEvent::StdinInput(data)) if data == expected
+                ));
+            }
+            assert!(rx.try_recv().is_err(), "split {split}");
+        }
     }
 
     #[test]

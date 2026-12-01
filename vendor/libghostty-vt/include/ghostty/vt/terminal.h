@@ -130,6 +130,7 @@ typedef bool (*GhosttyKittyImageSnapshotFileFn)(
  * | `GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES`| `GhosttyTerminalDeviceAttributesFn`| Device attributes query (CSI c / > c / = c)|
  * | `GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE`  | `GhosttyTerminalClipboardWriteFn` | Clipboard write via OSC 52 / OSC 1337 / OSC 5522 |
  * | `GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ`   | `GhosttyTerminalClipboardReadFn`  | Clipboard read via OSC 52 "?" / OSC 5522  |
+ * | `GHOSTTY_TERMINAL_OPT_KITTY_CLIPBOARD_READ_REQUEST` | `GhosttyTerminalKittyClipboardReadRequestFn` | Asynchronous OSC 5522 read handoff |
  * | `GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION`| `GhosttyTerminalDesktopNotificationFn` | Desktop notification via OSC 9 / OSC 777 |
  * | `GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT`  | `GhosttyTerminalProgressReportFn` | Progress report via OSC 9;4               |
  * | `GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE` | `GhosttyTerminalUnknownSequenceFn` | Unsupported sequence identifier          |
@@ -851,6 +852,25 @@ typedef void (*GhosttyTerminalClipboardReadFn)(
     const GhosttyClipboardRead* read);
 
 /**
+ * Accept a validated Kitty clipboard (OSC 5522) read for asynchronous
+ * handling. The sanitized ID (empty when absent) and original base64 MIME
+ * list are borrowed until the callback returns. Return true only if the
+ * caller takes responsibility for sending a reply to the program on the
+ * PTY. Return false to fall through to normal clipboard handling.
+ *
+ * This does not run for OSC 52 reads, nor does it enable Kitty paste
+ * events (mode 5522).
+ *
+ * @ingroup terminal
+ */
+typedef bool (*GhosttyTerminalKittyClipboardReadRequestFn)(
+    GhosttyTerminal terminal,
+    void* userdata,
+    GhosttyString id,
+    bool primary,
+    GhosttyString mime_list);
+
+/**
  * A request to show a desktop notification.
  *
  * This is a sized struct. The callback must only access fields present in the
@@ -1555,6 +1575,13 @@ typedef enum GHOSTTY_ENUM_TYPED {
    * Input type: GhosttyTerminalClipboardReadFn
    */
   GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ = 38,
+
+  /**
+   * Optional asynchronous OSC 5522 read handoff callback. NULL disables.
+   *
+   * Input type: GhosttyTerminalKittyClipboardReadRequestFn
+   */
+  GHOSTTY_TERMINAL_OPT_KITTY_CLIPBOARD_READ_REQUEST = 42,
 
   /**
    * Set the maximum total decoded bytes a single Kitty clipboard protocol

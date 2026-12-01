@@ -272,3 +272,38 @@ verification:
 (cd vendor/libghostty-vt && zig build test-lib-vt -Dtest-filter='cursorAbsolute keeps the hyperlink when style migration splits the page')
 just maintenance-test
 ```
+
+## 0009 allow asynchronous Kitty clipboard read replies
+
+status: active
+
+patch: `vendor/patches/libghostty-vt/0009-async-kitty-clipboard-read.patch`
+
+herdr issue: none
+
+upstream discussion: not opened
+
+upstream pr: not opened
+
+vendored base: `44f2a44df7e8c4a0c6df3f7d872ef3d7ead88e51`
+
+local files:
+
+- `vendor/libghostty-vt/include/ghostty/vt/terminal.h`
+- `vendor/libghostty-vt/src/terminal/c/terminal.zig`
+- `vendor/libghostty-vt/src/terminal/stream_terminal.zig`
+
+reason: Herdr relays explicit OSC 5522 reads to an attached terminal
+without blocking the terminal core. A separate opt-in callback accepts a
+validated request before the synchronous response path. It does not
+enable mode 5522 or change the OSC 52 read and write callbacks.
+
+remove when: libghostty-vt provides an asynchronous explicit clipboard
+read handoff that does not enable Kitty paste events.
+
+verification:
+
+```sh
+just test-one process_pty_bytes_captures_explicit_clipboard_reads_without_enabling_5522
+just maintenance-test
+```
