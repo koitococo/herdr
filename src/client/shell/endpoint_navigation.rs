@@ -109,6 +109,10 @@ impl ClientShellState {
         outcome: &mut ClientShellInput,
     ) -> bool {
         use crate::input::KeybindAction;
+        if action == KeybindAction::NextAttentionAgent {
+            self.focus_next_attention_agent(outcome);
+            return true;
+        }
         if !self.multi_endpoint_active() {
             return false;
         }
@@ -216,6 +220,52 @@ impl ClientShellState {
             return true;
         }
         false
+    }
+
+    fn focus_next_attention_agent(&mut self, outcome: &mut ClientShellInput) {
+        use super::agent_sidebar::{next_attention_agent, ordered_agents};
+
+        let focused = self
+            .snapshot
+            .as_deref()
+            .and_then(|snapshot| snapshot.focused_pane_id.as_deref());
+        let active = &self.active_endpoint_id;
+        let sort = self.config.agent_panel_sort;
+        let target = if self.multi_endpoint_active() {
+            let rows =
+                super::aggregate_navigation::aggregate_agent_rows(&self.endpoints, active, sort);
+            next_attention_agent(
+                rows.into_iter()
+                    .filter(|row| !row.endpoint.stale())
+                    .map(|row| (row.endpoint.endpoint_id, row.agent)),
+                active,
+                focused,
+            )
+        } else if let Some(snapshot) = self
+            .snapshot
+            .as_deref()
+            .filter(|_| self.endpoint_is_online(active))
+        {
+            next_attention_agent(
+                ordered_agents(snapshot, sort)
+                    .into_iter()
+                    .map(|agent| (active, agent)),
+                active,
+                focused,
+            )
+        } else {
+            None
+        };
+        let Some((endpoint_id, pane_id)) = target else {
+            return;
+        };
+        if self.focus_or_activate(
+            endpoint_id.clone(),
+            ClientEndpointFocusTarget::Pane(pane_id.to_owned()),
+            outcome,
+        ) {
+            outcome.repaint = true;
+        }
     }
 
     /// Selecting a machine that is waiting to reconnect asks for an attempt now.
