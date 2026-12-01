@@ -7,7 +7,9 @@ use tokio::sync::{mpsc, Notify};
 
 use crate::events::AppEvent;
 use crate::layout::{Node, PaneId, TileLayout};
-use crate::pane::{PaneLaunchEnv, PaneState};
+use crate::pane::{
+    ExplicitCommand, PaneLaunchEnv, PaneState, WorkspaceCommand, WorkspaceCommandExit,
+};
 use crate::render_signal::RenderSignal;
 use crate::terminal::{TerminalId, TerminalRuntime, TerminalRuntimeRegistry, TerminalState};
 
@@ -22,6 +24,12 @@ pub struct NewPane {
     pub pane_id: PaneId,
     pub terminal: TerminalState,
     pub runtime: TerminalRuntime,
+}
+
+pub(crate) enum TabLaunch<'a> {
+    Shell,
+    PersistentArgv(&'a [String]),
+    OneShot(WorkspaceCommand<'a>, Option<WorkspaceCommandExit>),
 }
 
 enum SplitCommand<'a> {
@@ -81,7 +89,7 @@ impl Tab {
             events,
             render_notify,
             render_dirty,
-            None,
+            TabLaunch::Shell,
         )
     }
 
@@ -114,12 +122,12 @@ impl Tab {
             events,
             render_notify,
             render_dirty,
-            Some(argv),
+            TabLaunch::PersistentArgv(argv),
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn new_with_runtime(
+    pub(super) fn new_with_runtime(
         number: usize,
         initial_cwd: PathBuf,
         rows: u16,
@@ -132,16 +140,26 @@ impl Tab {
         events: mpsc::Sender<AppEvent>,
         render_notify: Arc<Notify>,
         render_dirty: Arc<RenderSignal>,
-        argv: Option<&[String]>,
+        launch: TabLaunch<'_>,
     ) -> std::io::Result<(Self, TerminalState, TerminalRuntime)> {
         let (layout, root_id) = TileLayout::new();
-        let runtime = if let Some(argv) = argv {
-            TerminalRuntime::spawn_argv_command(
+        let (command, launch_argv) = match launch {
+            TabLaunch::Shell => (None, None),
+            TabLaunch::PersistentArgv(argv) => (
+                Some(ExplicitCommand::Regular(WorkspaceCommand::Argv(argv))),
+                Some(argv),
+            ),
+            TabLaunch::OneShot(command, on_exit) => {
+                (Some(ExplicitCommand::OneShot(command, on_exit)), None)
+            }
+        };
+        let runtime = if let Some(command) = command {
+            TerminalRuntime::spawn_explicit_command(
                 root_id,
                 rows,
                 cols,
                 initial_cwd.clone(),
-                argv,
+                command,
                 launch_env,
                 crate::pane::AgentDetection::Enabled,
                 scrollback_limit_bytes,
@@ -169,7 +187,7 @@ impl Tab {
         };
 
         let terminal_id = TerminalId::alloc();
-        let terminal = match argv {
+        let terminal = match launch_argv {
             Some(argv) => {
                 TerminalState::new(terminal_id.clone(), initial_cwd).with_launch_argv(argv.to_vec())
             }

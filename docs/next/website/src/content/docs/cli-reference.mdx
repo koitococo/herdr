@@ -155,6 +155,32 @@ herdr session delete <name> [--json]
 
 Use `default` as the session name when you need to stop the default session explicitly.
 
+## Run a command in a new Space
+
+```bash
+herdr run [--cwd DIR] [--focus] [--wait] -- COMMAND [ARG ...]
+herdr run [--cwd DIR] [--focus] [--wait] --shell -- 'SCRIPT'
+```
+
+`herdr run` starts a command in a new Space on an already running local Herdr server under the same OS user. It does not start a server or support `--machine`. The working directory defaults to the calling directory; a relative `--cwd` is resolved from there.
+
+The literal `--` is required. Everything after it is passed as command arguments, not parsed as Herdr options or interpreted by a shell. For shell syntax such as pipes or redirects, use `--shell` with exactly one quoted script:
+
+```bash
+herdr run --cwd ~/project -- npm test --watch
+herdr run --shell -- 'git status --short | less'
+```
+
+By default, Herdr returns the workspace creation JSON as soon as the command starts, without changing focus. Use `--focus` to switch the session to the new Space; this is not limited to the calling client. Use `--wait` to wait for the command to exit and return its exit status instead of creation JSON. The command's output appears in the new pane, not in the invoking terminal.
+
+For example, on systems with `sudoedit`, open its temporary copy of `/etc/hosts` in `nvim` in a new Space and wait for the editor to exit:
+
+```bash
+env -u SUDO_EDITOR VISUAL= EDITOR='herdr run --wait --focus -- nvim' sudo -e /etc/hosts
+```
+
+`sudoedit` normally checks `SUDO_EDITOR` and `VISUAL` before `EDITOR`, so the example unsets the former and clears the latter. Local sudo policy can restrict editor selection.
+
 ## Workspaces
 
 ```bash

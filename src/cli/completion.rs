@@ -61,6 +61,7 @@ fn completion_command(source: &clap::Command) -> clap::Command {
         let mut arg = clap::Arg::new(source_arg.get_id().clone())
             .action(source_arg.get_action().clone())
             .required(source_arg.is_required_set())
+            .last(source_arg.is_last_set())
             .value_hint(source_arg.get_value_hint());
         if let Some(long) = source_arg.get_long() {
             arg = arg.long(long.to_owned());

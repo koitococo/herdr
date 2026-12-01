@@ -59,6 +59,9 @@ pub enum ResponseResult {
         tab: TabInfo,
         root_pane: PaneInfo,
     },
+    WorkspaceRunExited {
+        exit_code: u32,
+    },
     WorkspaceList {
         workspaces: Vec<WorkspaceInfo>,
     },

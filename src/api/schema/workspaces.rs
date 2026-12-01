@@ -28,6 +28,21 @@ cli_params! {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct WorkspaceRunParams {
+    pub cwd: String,
+    pub focus: bool,
+    pub wait: bool,
+    pub command: WorkspaceRunCommand,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WorkspaceRunCommand {
+    Argv { argv: Vec<String> },
+    Shell { script: String },
+}
+
 cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct WorkspaceCloseParams => WorkspaceCloseProjection {

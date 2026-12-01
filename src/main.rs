@@ -690,6 +690,7 @@ fn main() -> io::Result<()> {
         println!("       herdr completion <shell>");
         println!("       herdr config <subcommand> ...");
         println!("       herdr channel <subcommand> ...");
+        println!("       herdr run [--wait] [--focus] [--shell] [--cwd DIR] -- <command> ...");
         println!("       herdr workspace <subcommand> ...");
         println!("       herdr worktree <subcommand> ...");
         println!("       herdr tab <subcommand> ...");

@@ -49,7 +49,9 @@ mod tests {
 
     use crate::events::AppEvent;
     use crate::layout::PaneId;
-    use crate::pane::{AgentDetection, PaneLaunchEnv, PaneRuntime};
+    use crate::pane::{
+        AgentDetection, ExplicitCommand, PaneLaunchEnv, PaneRuntime, WorkspaceCommand,
+    };
     use crate::render_signal::RenderSignal;
 
     fn pidfd_supported() -> bool {
@@ -83,12 +85,12 @@ mod tests {
 
         let reaped = rt.block_on(async {
             let (events, mut event_rx) = mpsc::channel(32);
-            let runtime = PaneRuntime::spawn_shell_command(
+            let runtime = PaneRuntime::spawn_explicit_command(
                 PaneId::from_raw(42),
                 24,
                 80,
                 std::env::temp_dir(),
-                "exec sleep 30",
+                ExplicitCommand::Regular(WorkspaceCommand::Shell("exec sleep 30")),
                 &PaneLaunchEnv::default(),
                 AgentDetection::Disabled,
                 0,

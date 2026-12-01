@@ -9,6 +9,7 @@ mod panes;
 mod plugins;
 mod protocol;
 mod protocol_guard;
+mod run;
 mod sessions;
 mod surface;
 mod workspace;
