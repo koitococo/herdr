@@ -1,20 +1,19 @@
 use super::*;
 
-pub(super) fn ordered_agent_pane_ids(
+pub(super) fn ordered_agents(
     snapshot: &ClientShellSnapshot,
     sort: crate::config::AgentPanelSortConfig,
-) -> Vec<String> {
+) -> Vec<&crate::protocol::ClientShellAgent> {
     if snapshot.agent_view_label.is_some() {
         return snapshot
             .agent_order
             .iter()
-            .filter(|pane_id| {
+            .filter_map(|pane_id| {
                 snapshot
                     .agents
                     .iter()
-                    .any(|agent| agent.pane_id == pane_id.as_str())
+                    .find(|agent| &agent.pane_id == pane_id)
             })
-            .cloned()
             .collect();
     }
     let mut agents = snapshot.agents.iter().collect::<Vec<_>>();
@@ -27,7 +26,30 @@ pub(super) fn ordered_agent_pane_ids(
         });
     }
     agents
-        .into_iter()
-        .map(|agent| agent.pane_id.clone())
-        .collect()
+}
+
+pub(super) fn next_attention_agent<'a>(
+    agents: impl IntoIterator<Item = (&'a ClientEndpointId, &'a crate::protocol::ClientShellAgent)>,
+    active_endpoint_id: &ClientEndpointId,
+    focused_pane_id: Option<&str>,
+) -> Option<(&'a ClientEndpointId, &'a str)> {
+    use crate::api::schema::AgentStatus;
+
+    let mut first = None;
+    let mut passed_focus = false;
+    for (endpoint_id, agent) in agents {
+        if endpoint_id == active_endpoint_id && Some(agent.pane_id.as_str()) == focused_pane_id {
+            passed_focus = true;
+            continue;
+        }
+        if matches!(agent.agent_status, AgentStatus::Idle | AgentStatus::Working) {
+            continue;
+        }
+        let target = (endpoint_id, agent.pane_id.as_str());
+        if passed_focus {
+            return Some(target);
+        }
+        first.get_or_insert(target);
+    }
+    first
 }

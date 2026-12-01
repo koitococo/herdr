@@ -626,6 +626,12 @@
           "description": "Focus the next agent shown in the agent panel. Unset by default."
         },
         {
+          "key": "keys.next_attention_agent",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Cycle through online agents in the usual agent navigation order, including blocked, done, and unknown agents and skipping idle and working agents. There is no separate error state; errors qualify only when reported in one of the included states. Unset by default."
+        },
+        {
           "key": "keys.focus_agent",
           "type": "keybinding",
           "default": "unset",

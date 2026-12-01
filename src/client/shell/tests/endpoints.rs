@@ -2526,6 +2526,101 @@ fn focus_agent_index_uses_online_aggregate_rows() {
 }
 
 #[test]
+fn next_attention_agent_cycles_from_focus_and_skips_idle_and_working_agents() {
+    let config = toml::from_str::<Config>("[keys]\nnext_attention_agent = \"prefix+u\"")
+        .expect("attention binding");
+    let all = &["blocked", "working", "done", "idle", "unknown"][..];
+    for (focused, order, expected) in [
+        ("shell", all, Some("blocked")),
+        ("working", all, Some("done")),
+        ("done", all, Some("unknown")),
+        ("unknown", all, Some("blocked")),
+        ("blocked", &["blocked", "idle", "working"], None),
+        ("shell", &["idle", "working"], None),
+    ] {
+        let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+        let mut projection = snapshot();
+        projection.focused_pane_id = Some(focused.into());
+        projection.panes[0].pane_id = "shell".into();
+        projection.panes[0].focused = focused == "shell";
+        projection.agent_view_label = Some("review".into());
+        projection.agent_order = order.iter().map(|id| (*id).into()).collect();
+        for (id, status) in [
+            ("blocked", AgentStatus::Blocked),
+            ("working", AgentStatus::Working),
+            ("done", AgentStatus::Working),
+            ("idle", AgentStatus::Idle),
+            ("unknown", AgentStatus::Unknown),
+        ] {
+            let mut pane = projection.panes[0].clone();
+            pane.pane_id = id.into();
+            pane.focused = id == focused;
+            projection.panes.push(pane);
+            let mut agent = agent(id, status, 1);
+            agent.pane_id = id.into();
+            agent.focused = id == focused;
+            projection.agents.push(agent);
+        }
+        state.set_snapshot(Box::new(projection.clone()));
+        projection.revision += 1;
+        let completed = projection
+            .agents
+            .iter_mut()
+            .find(|agent| agent.pane_id == "done")
+            .expect("completion target");
+        completed.agent_status = AgentStatus::Idle;
+        completed.state_change_seq += 1;
+        state.set_snapshot(Box::new(projection));
+        state.set_pane_surface(surface());
+        let outcome = state.handle_input_bytes(b"\x02u");
+        match expected {
+            Some(expected) => assert!(
+                matches!(
+                    &outcome.actions[..],
+                    [ClientShellAction::Endpoint { request, .. }]
+                        if matches!(&request.method, crate::api::schema::Method::PaneFocus(target)
+                            if target.pane_id == expected)
+                ),
+                "focus {focused}",
+            ),
+            None => assert!(outcome.actions.is_empty(), "focus {focused}"),
+        }
+        assert!(
+            outcome.requests.is_empty(),
+            "binding leaked into pane input"
+        );
+    }
+}
+
+#[test]
+fn next_attention_agent_skips_stale_endpoints_and_qualifies_pane_ids() {
+    let (mut state, remote_id) = state_with_remote();
+    let mut remote = snapshot();
+    remote.boot_id = "remote-boot".into();
+    remote.revision += 1;
+    remote.agents = vec![agent("waiting", AgentStatus::Blocked, 1)];
+    state.set_endpoint_snapshot(&remote_id, Box::new(remote));
+    let next = |state: &mut ClientShellState| {
+        let mut outcome = ClientShellInput::default();
+        state.record_binding(
+            crate::input::KeybindMatch::Action(crate::input::KeybindAction::NextAttentionAgent),
+            &mut outcome,
+        );
+        outcome.actions
+    };
+    assert!(matches!(
+        &next(&mut state)[..],
+        [ClientShellAction::ActivateEndpoint {
+            endpoint_id,
+            target: Some(ClientEndpointFocusTarget::Pane(pane_id)),
+        }] if endpoint_id == &remote_id && pane_id == "pane_1"
+    ));
+
+    state.set_endpoint_status(&remote_id, ClientEndpointStatus::Reconnecting);
+    assert!(next(&mut state).is_empty());
+}
+
+#[test]
 fn workspace_drag_rejects_foreign_endpoint_slots() {
     let (mut state, endpoint_id) = state_with_remote();
     state.compose(100, 28).expect("aggregate sidebar");

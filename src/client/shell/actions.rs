@@ -887,24 +887,20 @@ impl ClientShellState {
 
         match action {
             KeybindAction::FocusAgent(index) => {
-                let agents = super::agent_sidebar::ordered_agent_pane_ids(
-                    snapshot,
-                    self.config.agent_panel_sort,
-                );
+                let agents =
+                    super::agent_sidebar::ordered_agents(snapshot, self.config.agent_panel_sort);
                 Some(Method::PaneFocus(PaneTarget {
-                    pane_id: agents.get(index)?.clone(),
+                    pane_id: agents.get(index)?.pane_id.clone(),
                 }))
             }
             KeybindAction::PreviousAgent | KeybindAction::NextAgent => {
-                let agents = super::agent_sidebar::ordered_agent_pane_ids(
-                    snapshot,
-                    self.config.agent_panel_sort,
-                );
+                let agents =
+                    super::agent_sidebar::ordered_agents(snapshot, self.config.agent_panel_sort);
                 if agents.is_empty() {
                     return None;
                 }
-                let current = agents.iter().position(|pane_id| {
-                    Some(pane_id.as_str()) == snapshot.focused_pane_id.as_deref()
+                let current = agents.iter().position(|agent| {
+                    Some(agent.pane_id.as_str()) == snapshot.focused_pane_id.as_deref()
                 });
                 let next = match (current, action) {
                     (Some(current), KeybindAction::PreviousAgent) => {
@@ -915,7 +911,7 @@ impl ClientShellState {
                     (None, KeybindAction::NextAgent) => 0,
                     _ => unreachable!("relative agent action"),
                 };
-                let pane_id = agents[next].clone();
+                let pane_id = agents[next].pane_id.clone();
                 if !self
                     .hits
                     .agents
