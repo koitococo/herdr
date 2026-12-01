@@ -1,5 +1,4 @@
 diff --git a/vendor/libghostty-vt/include/ghostty/vt/terminal.h b/vendor/libghostty-vt/include/ghostty/vt/terminal.h
-index 6404af53..b4a7d8ce 100644
 --- a/vendor/libghostty-vt/include/ghostty/vt/terminal.h
 +++ b/vendor/libghostty-vt/include/ghostty/vt/terminal.h
 @@ -130,6 +130,7 @@ typedef bool (*GhosttyKittyImageSnapshotFileFn)(
@@ -10,16 +9,18 @@ index 6404af53..b4a7d8ce 100644
   * | `GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION`| `GhosttyTerminalDesktopNotificationFn` | Desktop notification via OSC 9 / OSC 777 |
   * | `GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT`  | `GhosttyTerminalProgressReportFn` | Progress report via OSC 9;4               |
   * | `GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE` | `GhosttyTerminalUnknownSequenceFn` | Unsupported sequence identifier          |
-@@ -850,6 +851,25 @@ typedef void (*GhosttyTerminalClipboardReadFn)(
+@@ -850,6 +851,28 @@ typedef void (*GhosttyTerminalClipboardReadFn)(
      void* userdata,
      const GhosttyClipboardRead* read);
  
 +/**
 + * Accept a validated Kitty clipboard (OSC 5522) read for asynchronous
-+ * handling. The sanitized ID (empty when absent) and original base64 MIME
-+ * list are borrowed until the callback returns. Return true only if the
-+ * caller takes responsibility for sending a reply to the program on the
-+ * PTY. Return false to fall through to normal clipboard handling.
++ * handling. The sanitized ID (empty when absent), original base64 MIME
++ * list, and optional decoded paste password (non-NULL only for a decoded
++ * name of "Paste event") are borrowed until the callback returns.
++ * Return true only if the caller takes responsibility for sending a reply
++ * to the program on the PTY. Return false to fall through to normal
++ * clipboard handling.
 + *
 + * This does not run for OSC 52 reads, nor does it enable Kitty paste
 + * events (mode 5522).
@@ -31,12 +32,13 @@ index 6404af53..b4a7d8ce 100644
 +    void* userdata,
 +    GhosttyString id,
 +    bool primary,
-+    GhosttyString mime_list);
++    GhosttyString mime_list,
++    const GhosttyString* paste_password);
 +
  /**
   * A request to show a desktop notification.
   *
-@@ -1556,6 +1576,13 @@ typedef enum GHOSTTY_ENUM_TYPED {
+@@ -1556,6 +1579,13 @@ typedef enum GHOSTTY_ENUM_TYPED {
     */
    GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ = 38,
  
@@ -51,7 +53,6 @@ index 6404af53..b4a7d8ce 100644
     * Set the maximum total decoded bytes a single Kitty clipboard protocol
     * (OSC 5522) write transaction may accumulate. The limit is captured
 diff --git a/vendor/libghostty-vt/src/terminal/c/terminal.zig b/vendor/libghostty-vt/src/terminal/c/terminal.zig
-index e825183e..29b10964 100644
 --- a/vendor/libghostty-vt/src/terminal/c/terminal.zig
 +++ b/vendor/libghostty-vt/src/terminal/c/terminal.zig
 @@ -255,6 +255,7 @@ const Effects = struct {
@@ -62,28 +63,37 @@ index e825183e..29b10964 100644
      clipboard_write: ?ClipboardWriteFn = null,
      clipboard_read: ?ClipboardReadFn = null,
      unknown_sequence: ?UnknownSequenceFn = null,
-@@ -307,6 +308,20 @@ const Effects = struct {
+@@ -307,6 +308,29 @@ const Effects = struct {
      /// its reply function before the callback returns.
      pub const ClipboardReadFn = *const fn (Terminal, ?*anyopaque, *const ClipboardRead) callconv(lib.calling_conv) void;
  
 +    /// C function pointer type for the asynchronous OSC 5522 read handoff.
-+    pub const KittyClipboardReadRequestFn = *const fn (Terminal, ?*anyopaque, lib.String, bool, lib.String) callconv(lib.calling_conv) bool;
++    pub const KittyClipboardReadRequestFn = *const fn (Terminal, ?*anyopaque, lib.String, bool, lib.String, ?*const lib.String) callconv(lib.calling_conv) bool;
 +
 +    fn kittyClipboardReadRequestTrampoline(
 +        handler: *Handler,
 +        id: []const u8,
 +        primary: bool,
 +        mime_list: []const u8,
++        paste_password: ?[]const u8,
 +    ) bool {
 +        const wrapper = TerminalWrapper.fromHandler(handler);
 +        const func = wrapper.effects.kitty_clipboard_read_request orelse return false;
-+        return func(@ptrCast(wrapper), wrapper.effects.userdata, .init(id), primary, .init(mime_list));
++        const password = if (paste_password) |value| lib.String.init(value) else null;
++        return func(
++            @ptrCast(wrapper),
++            wrapper.effects.userdata,
++            .init(id),
++            primary,
++            .init(mime_list),
++            if (password) |*value| value else null,
++        );
 +    }
 +
      /// C function pointer type for the desktop_notification callback. The
      /// request and its strings are borrowed for the callback duration.
      pub const DesktopNotificationFn = *const fn (Terminal, ?*anyopaque, *const DesktopNotification) callconv(lib.calling_conv) void;
-@@ -1181,6 +1196,7 @@ pub const Option = enum(c_int) {
+@@ -1181,6 +1205,7 @@ pub const Option = enum(c_int) {
      mode = 34,
      unknown_sequence = 35,
      unknown_max_bytes = 36,
@@ -91,7 +101,7 @@ index e825183e..29b10964 100644
      terminfo_name = 37,
      clipboard_read = 38,
      clipboard_write_max_bytes = 39,
-@@ -1205,6 +1221,7 @@ pub const Option = enum(c_int) {
+@@ -1205,6 +1230,7 @@ pub const Option = enum(c_int) {
              .size_cb => ?Effects.SizeFn,
              .clipboard_write => ?Effects.ClipboardWriteFn,
              .clipboard_read => ?Effects.ClipboardReadFn,
@@ -99,7 +109,7 @@ index e825183e..29b10964 100644
              .unknown_sequence => ?Effects.UnknownSequenceFn,
              .title, .pwd, .terminfo_name => ?*const lib.String,
              .color_foreground, .color_background, .color_cursor => ?*const color.RGB.C,
-@@ -1299,6 +1316,13 @@ fn setTyped(
+@@ -1299,6 +1325,13 @@ fn setTyped(
              else
                  null;
          },
@@ -114,28 +124,31 @@ index e825183e..29b10964 100644
              wrapper.effects.unknown_sequence = value;
              wrapper.stream.handler.unknown_sequence = if (value != null)
 diff --git a/vendor/libghostty-vt/src/terminal/stream_terminal.zig b/vendor/libghostty-vt/src/terminal/stream_terminal.zig
-index 61172423..77801d2d 100644
 --- a/vendor/libghostty-vt/src/terminal/stream_terminal.zig
 +++ b/vendor/libghostty-vt/src/terminal/stream_terminal.zig
 @@ -195,6 +195,12 @@ pub const Handler = struct {
          /// since the user already pasted. See `paste`.
          clipboard_read: ?*const fn (*Handler, clipboard.Read) void,
  
-+        /// Accept a validated explicit OSC 5522 read for asynchronous
-+        /// handling. The ID and encoded MIME list are borrowed for the
-+        /// call; true transfers responsibility for replying to the caller.
-+        /// This does not enable mode 5522 or affect OSC 52.
-+        kitty_clipboard_read_request: ?*const fn (*Handler, []const u8, bool, []const u8) bool = null,
++        /// Accept a validated OSC 5522 read for asynchronous handling.
++        /// The ID, encoded MIME list and optional decoded paste password
++        /// are borrowed for the call; true transfers responsibility for
++        /// replying. This does not enable mode 5522 or affect OSC 52.
++        kitty_clipboard_read_request: ?*const fn (*Handler, []const u8, bool, []const u8, ?[]const u8) bool = null,
 +
          /// Called in response to an XTVERSION query. Returns the version
          /// string to report (e.g. "ghostty 1.2.3"). The returned memory
          /// must be valid for the lifetime of the call. The maximum length
-@@ -839,6 +845,10 @@ pub const Handler = struct {
+@@ -839,6 +845,14 @@ pub const Handler = struct {
          defer decoded.deinit(alloc);
          if (!decoded.isValidUtf8()) return;
  
 +        if (self.effects.kitty_clipboard_read_request) |accept| {
-+            if (accept(self, meta.id, meta.loc == .primary, payload)) return;
++            const paste_password = if (std.mem.eql(u8, meta.name, "Paste event"))
++                meta.pw
++            else
++                null;
++            if (accept(self, meta.id, meta.loc == .primary, payload, paste_password)) return;
 +        }
 +
          // Without a clipboard_read effect nothing can serve the read.

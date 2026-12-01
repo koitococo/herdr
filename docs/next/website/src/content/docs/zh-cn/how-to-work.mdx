@@ -104,6 +104,8 @@ herdr --remote workbox
 
 ## 从 Kitty 接收剪贴板内容
 
+使用 Kitty 0.44.1 或更新版本时，可用 Kitty 的粘贴快捷键（例如 macOS 上的 Cmd+V）把图片粘贴到支持增强粘贴的聚焦应用，例如 OMP。应用会收到可用格式，并可直接附加图片，而不是接收文件路径。未请求增强粘贴的应用仍使用普通文本粘贴。
+
 在 Kitty 中运行 Herdr 客户端时，可以在当前聚焦的窗格中使用 `kitten` 将剪贴板内容保存到文件：
 
 ```bash
@@ -111,4 +113,4 @@ kitten clipboard --get-clipboard received.png
 kitten clipboard --get-clipboard received.txt
 ```
 
-根据剪贴板中的数据类型选择文件名。读取遵循 Kitty 的剪贴板权限设置；如有提示，请在 Kitty 中确认。这是显式读取，不是 Kitty 的粘贴快捷键，也不是 Herdr 的图片路径粘贴。
+根据剪贴板中的数据类型选择文件名。显式读取遵循 Kitty 的剪贴板权限设置；如有提示，请在 Kitty 中确认。

@@ -571,6 +571,14 @@ pub(crate) enum ServerEvent {
         client_id: u64,
         reply: protocol::clipboard::HostReply,
     },
+    ClientClipboardPasteHost {
+        client_id: u64,
+        supported: bool,
+    },
+    ClientClipboardPasteNotice {
+        client_id: u64,
+        notice: protocol::clipboard::PasteNotice,
+    },
     /// A client reported the one armed Kitty regular-file response.
     GraphicsTransmissionResult {
         client_id: u64,
@@ -1543,6 +1551,32 @@ fn client_read_loop_with_endpoint_controls(
                     continue;
                 };
                 ServerEvent::ClientClipboardReadReply { client_id, reply }
+            }
+            ClientMessage::EndpointControl { kind, data }
+                if kind == protocol::clipboard::PASTE_HOST_KIND
+                    && endpoint_control_writer.is_some() =>
+            {
+                let supported = match data.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => continue,
+                };
+                ServerEvent::ClientClipboardPasteHost {
+                    client_id,
+                    supported,
+                }
+            }
+            ClientMessage::EndpointControl { kind, data }
+                if kind == protocol::clipboard::PASTE_NOTICE_KIND
+                    && endpoint_control_writer.is_some() =>
+            {
+                if data.len() > protocol::clipboard::MAX_HOST_PACKET {
+                    continue;
+                }
+                let Ok(notice) = serde_json::from_str(&data) else {
+                    continue;
+                };
+                ServerEvent::ClientClipboardPasteNotice { client_id, notice }
             }
             ClientMessage::EndpointControl { kind, data } => {
                 let Some(response) = crate::server::client_endpoint_control::response(&kind, data)

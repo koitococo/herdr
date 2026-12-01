@@ -2293,11 +2293,26 @@ fn dispatch_clipboard_reads(
             id: read.id,
             primary: read.primary,
             mime_list: read.mime_list,
+            paste_token: read.paste_token,
         };
         match events.try_reserve() {
             Ok(permit) => permit.send(AppEvent::ClipboardRead { pane_id, request }),
             Err(_) => terminal_responses.push(request.denial()),
         }
+    }
+}
+
+fn publish_clipboard_paste_mode_change(
+    events: &mpsc::Sender<AppEvent>,
+    runtime: &tokio::runtime::Handle,
+) {
+    if let Err(mpsc::error::TrySendError::Full(event)) =
+        events.try_send(AppEvent::ClipboardPasteModeChanged)
+    {
+        let events = events.clone();
+        runtime.spawn(async move {
+            let _ = events.send(event).await;
+        });
     }
 }
 
@@ -2727,6 +2742,9 @@ impl PaneRuntime {
                         );
                     }
                 }
+                if result.clipboard_paste_mode_changed {
+                    publish_clipboard_paste_mode_change(&read_events, &delay_rt);
+                }
                 dispatch_clipboard_reads(
                     pane_id,
                     result.clipboard_reads,
@@ -2951,6 +2969,9 @@ impl PaneRuntime {
                             "failed to send OSC 52 clipboard write"
                         );
                     }
+                }
+                if result.clipboard_paste_mode_changed {
+                    publish_clipboard_paste_mode_change(&events, &rt);
                 }
                 dispatch_clipboard_reads(
                     pane_id,
@@ -3626,6 +3647,10 @@ impl PaneRuntime {
 
     pub fn bracketed_paste_enabled(&self) -> bool {
         self.terminal.bracketed_paste_enabled()
+    }
+
+    pub fn kitty_paste_enabled(&self) -> bool {
+        self.terminal.kitty_paste_enabled()
     }
 
     pub fn focus_reporting_enabled(&self) -> bool {

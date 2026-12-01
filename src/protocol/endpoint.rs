@@ -175,6 +175,7 @@ impl EndpointServerWelcome {
                 AGENT_VIEW_PROJECTION_CAPABILITY.into(),
                 AGENT_COMPLETIONS_CAPABILITY.into(),
                 super::clipboard::CAPABILITY.into(),
+                super::clipboard::PASTE_CAPABILITY.into(),
             ],
             error: None,
         }
@@ -387,6 +388,7 @@ mod tests {
                 AGENT_VIEW_PROJECTION_CAPABILITY.to_string(),
                 AGENT_COMPLETIONS_CAPABILITY.to_string(),
                 super::super::clipboard::CAPABILITY.to_string(),
+                super::super::clipboard::PASTE_CAPABILITY.to_string(),
             ]
         );
     }

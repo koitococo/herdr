@@ -49,6 +49,7 @@ pub fn stdin_reader_loop(
     #[cfg(unix)] direct_response_active: Arc<AtomicBool>,
     #[cfg(unix)] host_clipboard_read: bool,
     #[cfg(unix)] intercept_host_clipboard: bool,
+    #[cfg(unix)] host_paste_epoch: Arc<std::sync::atomic::AtomicU64>,
 ) {
     #[cfg(windows)]
     {
@@ -77,6 +78,7 @@ pub fn stdin_reader_loop(
         direct_response_active,
         host_clipboard_read,
         intercept_host_clipboard,
+        host_paste_epoch,
     );
 }
 
@@ -95,6 +97,7 @@ fn unix_stdin_reader_loop(
     direct_response_active: Arc<AtomicBool>,
     host_clipboard_read: bool,
     intercept_host_clipboard: bool,
+    host_paste_epoch: Arc<std::sync::atomic::AtomicU64>,
 ) {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
@@ -114,6 +117,7 @@ fn unix_stdin_reader_loop(
     }
     let mut pending_palette = Vec::new();
     let mut pending_mode = None;
+    let mut pending_paste_epoch = None;
     let mut last_geometry = None;
     let mut direct_filter = super::direct_graphics::InputFilter::default();
 
@@ -130,6 +134,7 @@ fn unix_stdin_reader_loop(
             sgr_pixels,
             last_geometry,
             intercept_host_clipboard,
+            0,
         ) {
             return;
         }
@@ -149,6 +154,7 @@ fn unix_stdin_reader_loop(
                 sgr_pixels,
                 last_geometry,
                 intercept_host_clipboard,
+                0,
             ) || !flush_unix_palette_input(&event_tx, &mut pending_palette)
             {
                 return;
@@ -162,12 +168,14 @@ fn unix_stdin_reader_loop(
                     sgr_pixels,
                     last_geometry,
                     intercept_host_clipboard,
+                    0,
                 )
             {
                 return;
             }
         }
         pending_mode = framer.has_pending_input().then_some(sgr_pixels);
+        pending_paste_epoch = framer.has_pending_input().then_some(0);
     }
 
     while !should_quit.load(Ordering::Acquire) {
@@ -192,6 +200,12 @@ fn unix_stdin_reader_loop(
         match reader.read(&mut scratch) {
             Ok(0) => break,
             Ok(n) => {
+                let read_epoch = host_paste_epoch.load(Ordering::Acquire);
+                // The first frame can include bytes retained from a different
+                // route. Don't treat any paste packet in that read as current.
+                let paste_epoch = pending_paste_epoch
+                    .filter(|&pending| pending != read_epoch)
+                    .map_or(read_epoch, |_| 0);
                 // A redraw can issue queries while this thread is blocked in read().
                 // Arm the split-reply guard before framing the returned bytes.
                 for _ in 0..host_theme_query_pending.swap(0, Ordering::AcqRel) {
@@ -230,6 +244,7 @@ fn unix_stdin_reader_loop(
                 if !framer.has_pending_input() {
                     pending_mode = None;
                 }
+                pending_paste_epoch = framer.has_pending_input().then_some(paste_epoch);
                 if !send_unix_input_chunks(
                     chunks,
                     &event_tx,
@@ -237,6 +252,7 @@ fn unix_stdin_reader_loop(
                     sgr_pixels,
                     last_geometry,
                     intercept_host_clipboard,
+                    paste_epoch,
                 ) {
                     return;
                 }
@@ -251,6 +267,7 @@ fn unix_stdin_reader_loop(
                         .unwrap_or_else(|| host_sgr_pixels_active.load(Ordering::Acquire));
                     if !framer.has_pending_input() {
                         pending_mode = None;
+                        pending_paste_epoch = None;
                     }
                     if !send_unix_input_chunks(
                         chunks,
@@ -259,6 +276,7 @@ fn unix_stdin_reader_loop(
                         sgr_pixels,
                         last_geometry,
                         intercept_host_clipboard,
+                        paste_epoch,
                     ) || !flush_unix_palette_input(&event_tx, &mut pending_palette)
                     {
                         return;
@@ -270,6 +288,7 @@ fn unix_stdin_reader_loop(
                         let chunks = framer.flush_timeout();
                         if !framer.has_pending_input() {
                             pending_mode = None;
+                            pending_paste_epoch = None;
                         }
                         if !send_unix_input_chunks(
                             chunks,
@@ -278,6 +297,7 @@ fn unix_stdin_reader_loop(
                             sgr_pixels,
                             last_geometry,
                             intercept_host_clipboard,
+                            paste_epoch,
                         ) {
                             return;
                         }
@@ -320,18 +340,23 @@ fn send_unix_input_chunks(
     sgr_pixels: bool,
     geometry: Option<crate::input::mouse::HostGeometry>,
     intercept_host_clipboard: bool,
+    paste_epoch: u64,
 ) -> bool {
     for data in chunks {
         if intercept_host_clipboard {
             if let Some(body) = crate::raw_input::host_clipboard_osc_body(&data) {
-                if let Some(reply) = std::str::from_utf8(body)
-                    .ok()
-                    .and_then(crate::protocol::clipboard::parse_host_reply)
-                {
-                    if event_tx
-                        .blocking_send(ClientLoopEvent::HostClipboardReply(reply))
-                        .is_err()
-                    {
+                if let Ok(body) = std::str::from_utf8(body) {
+                    let event = crate::protocol::clipboard::parse_host_reply(body)
+                        .map(ClientLoopEvent::HostClipboardReply)
+                        .or_else(|| {
+                            crate::protocol::clipboard::parse_paste_packet(body).map(|packet| {
+                                ClientLoopEvent::HostClipboardPaste {
+                                    epoch: paste_epoch,
+                                    packet,
+                                }
+                            })
+                        });
+                    if event.is_some_and(|event| event_tx.blocking_send(event).is_err()) {
                         return false;
                     }
                 }
@@ -590,6 +615,7 @@ mod tests {
             false,
             None,
             false,
+            0,
         ));
         assert!(rx.try_recv().is_err());
 
@@ -684,7 +710,8 @@ mod tests {
                 &mut Vec::new(),
                 false,
                 None,
-                true
+                true,
+                0,
             ));
             assert!(matches!(
                 rx.try_recv(),
@@ -698,6 +725,64 @@ mod tests {
                 ));
             }
             assert!(rx.try_recv().is_err(), "split {split}");
+        }
+    }
+
+    #[test]
+    fn fragmented_paste_notification_is_routed_before_ordinary_input() {
+        use crate::protocol::clipboard::PastePacket;
+
+        let start = b"\x1b]5522;type=read:status=OK:pw=dG9rZW4=\x1b\\";
+        let data = b"\x1b]5522;type=read:status=DATA:mime=Lg==;aW1hZ2UvcG5nCg==\x07";
+        let done = b"\x1b]5522;type=read:status=DONE:pw=dG9rZW4=\x1b\\";
+        let normal = b"\x1b[200~text\x1b[201~";
+        let bytes = [start.as_slice(), data, done, normal].concat();
+        for split in 1..start.len() {
+            let mut framer = confirmed_disambiguation_framer();
+            framer.enable_host_clipboard_replies();
+            assert!(framer.push(&bytes[..split]).is_empty());
+            let chunks = reader_chunks_across_gap(
+                &mut framer,
+                false,
+                std::time::Duration::from_millis(50),
+                &bytes[split..],
+            );
+            let (tx, mut rx) = mpsc::channel(8);
+            assert!(send_unix_input_chunks(
+                chunks,
+                &tx,
+                &mut Vec::new(),
+                false,
+                None,
+                true,
+                42,
+            ));
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(ClientLoopEvent::HostClipboardPaste {
+                    epoch: 42,
+                    packet: PastePacket::Start { token, primary: false }
+                }) if token == "dG9rZW4="
+            ));
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(ClientLoopEvent::HostClipboardPaste {
+                    epoch: 42,
+                    packet: PastePacket::Data { token: None, mime_list }
+                }) if mime_list == "aW1hZ2UvcG5nCg=="
+            ));
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(ClientLoopEvent::HostClipboardPaste {
+                    epoch: 42,
+                    packet: PastePacket::Done { token: Some(token) }
+                }) if token == "dG9rZW4="
+            ));
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(ClientLoopEvent::StdinInput(data)) if data == normal
+            ));
+            assert!(rx.try_recv().is_err());
         }
     }
 

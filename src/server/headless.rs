@@ -542,6 +542,7 @@ impl HeadlessServer {
             self.drain_client_config_reload_request();
             self.sync_immediate_pty_sources();
             self.stream_host_mouse_capture_mode();
+            self.stream_clipboard_paste_targets();
             self.stream_direct_terminal_keyboard_mode();
 
             // 7. Render virtually and stream frames. Hidden-only PTY work keeps a
@@ -2652,6 +2653,17 @@ impl HeadlessServer {
             }
             ServerEvent::ClientClipboardReadReply { client_id, reply } => {
                 self.handle_clipboard_reply(client_id, reply);
+                false
+            }
+            ServerEvent::ClientClipboardPasteHost {
+                client_id,
+                supported,
+            } => {
+                self.clipboard_paste_host_changed(client_id, supported);
+                false
+            }
+            ServerEvent::ClientClipboardPasteNotice { client_id, notice } => {
+                self.accept_clipboard_paste(client_id, notice);
                 false
             }
             ServerEvent::ClientDetach { client_id } => {

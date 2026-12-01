@@ -104,6 +104,8 @@ For remote bootstrap details, named remote sessions, custom binaries, and direct
 
 ## Receive clipboard data from Kitty
 
+In Kitty 0.44.1 or later, paste into a focused application that requests enhanced paste, such as OMP. Kitty's paste shortcut (for example, Cmd+V on macOS) sends the available formats to that application, which can attach an image without receiving a file path. Applications that do not request enhanced paste keep normal text paste.
+
 When the Herdr client runs in Kitty, run `kitten` in the focused pane to save the clipboard contents to a file:
 
 ```bash
@@ -111,4 +113,4 @@ kitten clipboard --get-clipboard received.png
 kitten clipboard --get-clipboard received.txt
 ```
 
-Choose the filename for the type of data on the clipboard. Kitty applies its usual clipboard permission policy; approve the read in Kitty if it prompts you. This is an explicit read, separate from Kitty's paste shortcut and Herdr's image-path paste.
+Choose the filename for the type of data on the clipboard. Kitty applies its usual clipboard permission policy; approve the explicit read in Kitty if it prompts you.

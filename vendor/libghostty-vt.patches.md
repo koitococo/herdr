@@ -293,17 +293,20 @@ local files:
 - `vendor/libghostty-vt/src/terminal/c/terminal.zig`
 - `vendor/libghostty-vt/src/terminal/stream_terminal.zig`
 
-reason: Herdr relays explicit OSC 5522 reads to an attached terminal
-without blocking the terminal core. A separate opt-in callback accepts a
-validated request before the synchronous response path. It does not
-enable mode 5522 or change the OSC 52 read and write callbacks.
+reason: Herdr relays OSC 5522 reads to an attached terminal without
+blocking the terminal core. A separate opt-in callback accepts validated
+requests before the synchronous response path and exposes the decoded
+paste password only for reads named `Paste event`. It does not advertise
+mode 5522 or change the OSC 52 read and write callbacks.
 
-remove when: libghostty-vt provides an asynchronous explicit clipboard
-read handoff that does not enable Kitty paste events.
+remove when: libghostty-vt provides an asynchronous clipboard read handoff
+that can distinguish paste-event follow-up reads.
 
 verification:
 
 ```sh
 just test-one process_pty_bytes_captures_explicit_clipboard_reads_without_enabling_5522
+just test-one kitty_paste_mode_tracks_pane_requests_without_advertising_support
+just test-one clipboard_read_only_carries_a_valid_named_paste_token
 just maintenance-test
 ```

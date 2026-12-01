@@ -195,11 +195,11 @@ pub const Handler = struct {
         /// since the user already pasted. See `paste`.
         clipboard_read: ?*const fn (*Handler, clipboard.Read) void,
 
-        /// Accept a validated explicit OSC 5522 read for asynchronous
-        /// handling. The ID and encoded MIME list are borrowed for the
-        /// call; true transfers responsibility for replying to the caller.
-        /// This does not enable mode 5522 or affect OSC 52.
-        kitty_clipboard_read_request: ?*const fn (*Handler, []const u8, bool, []const u8) bool = null,
+        /// Accept a validated OSC 5522 read for asynchronous handling.
+        /// The ID, encoded MIME list and optional decoded paste password
+        /// are borrowed for the call; true transfers responsibility for
+        /// replying. This does not enable mode 5522 or affect OSC 52.
+        kitty_clipboard_read_request: ?*const fn (*Handler, []const u8, bool, []const u8, ?[]const u8) bool = null,
 
         /// Called in response to an XTVERSION query. Returns the version
         /// string to report (e.g. "ghostty 1.2.3"). The returned memory
@@ -846,7 +846,11 @@ pub const Handler = struct {
         if (!decoded.isValidUtf8()) return;
 
         if (self.effects.kitty_clipboard_read_request) |accept| {
-            if (accept(self, meta.id, meta.loc == .primary, payload)) return;
+            const paste_password = if (std.mem.eql(u8, meta.name, "Paste event"))
+                meta.pw
+            else
+                null;
+            if (accept(self, meta.id, meta.loc == .primary, payload, paste_password)) return;
         }
 
         // Without a clipboard_read effect nothing can serve the read.

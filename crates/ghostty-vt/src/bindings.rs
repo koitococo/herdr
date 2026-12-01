@@ -2932,7 +2932,7 @@ pub type GhosttyTerminalClipboardReadFn = ::std::option::Option<
         read: *const GhosttyClipboardRead,
     ),
 >;
-#[doc = " Accept a validated Kitty clipboard (OSC 5522) read for asynchronous\n handling. The sanitized ID (empty when absent) and original base64 MIME\n list are borrowed until the callback returns. Return true only if the\n caller takes responsibility for sending a reply to the program on the\n PTY. Return false to fall through to normal clipboard handling.\n\n This does not run for OSC 52 reads, nor does it enable Kitty paste\n events (mode 5522).\n\n @ingroup terminal"]
+#[doc = " Accept a validated Kitty clipboard (OSC 5522) read for asynchronous\n handling. The sanitized ID (empty when absent), original base64 MIME\n list, and optional decoded paste password (non-NULL only for a decoded\n name of \"Paste event\") are borrowed until the callback returns.\n Return true only if the caller takes responsibility for sending a reply\n to the program on the PTY. Return false to fall through to normal\n clipboard handling.\n\n This does not run for OSC 52 reads, nor does it enable Kitty paste\n events (mode 5522).\n\n @ingroup terminal"]
 pub type GhosttyTerminalKittyClipboardReadRequestFn = ::std::option::Option<
     unsafe extern "C" fn(
         terminal: GhosttyTerminal,
@@ -2940,6 +2940,7 @@ pub type GhosttyTerminalKittyClipboardReadRequestFn = ::std::option::Option<
         id: GhosttyString,
         primary: bool,
         mime_list: GhosttyString,
+        paste_password: *const GhosttyString,
     ) -> bool,
 >;
 #[doc = " A request to show a desktop notification.\n\n This is a sized struct. The callback must only access fields present in the\n size reported by `size`. Both strings are borrowed and valid only for the\n duration of the callback.\n\n @ingroup terminal"]

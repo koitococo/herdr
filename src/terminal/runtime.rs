@@ -381,6 +381,10 @@ impl TerminalRuntime {
         self.0.bracketed_paste_enabled()
     }
 
+    pub fn kitty_paste_enabled(&self) -> bool {
+        self.0.kitty_paste_enabled()
+    }
+
     pub fn mouse_reporting_enabled(&self) -> bool {
         self.0.mouse_reporting_enabled()
     }
