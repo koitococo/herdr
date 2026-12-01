@@ -5,7 +5,9 @@ use super::{
     App, Mode,
 };
 use crate::api::schema::{EventData, EventEnvelope, EventKind};
-use crate::{config::NewTerminalCwdConfig, workspace::Workspace};
+use crate::config::NewTerminalCwdConfig;
+use crate::pane::{WorkspaceCommand, WorkspaceCommandExit};
+use crate::workspace::{TabLaunch, Workspace};
 
 pub(crate) fn resolve_new_terminal_cwd(
     policy: &NewTerminalCwdConfig,
@@ -129,8 +131,33 @@ impl App {
         focus: bool,
         extra_env: Vec<(String, String)>,
     ) -> std::io::Result<usize> {
+        self.create_workspace_with_root_pane(initial_cwd, focus, TabLaunch::Shell, extra_env)
+    }
+
+    pub(crate) fn create_workspace_with_command(
+        &mut self,
+        cwd: PathBuf,
+        focus: bool,
+        command: WorkspaceCommand<'_>,
+        on_exit: Option<WorkspaceCommandExit>,
+    ) -> std::io::Result<usize> {
+        self.create_workspace_with_root_pane(
+            cwd,
+            focus,
+            TabLaunch::OneShot(command, on_exit),
+            Vec::new(),
+        )
+    }
+
+    fn create_workspace_with_root_pane(
+        &mut self,
+        initial_cwd: PathBuf,
+        focus: bool,
+        launch: TabLaunch<'_>,
+        extra_env: Vec<(String, String)>,
+    ) -> std::io::Result<usize> {
         let (rows, cols) = self.state.new_pane_size(crate::ui::NewPanePlacement::Alone);
-        let (ws, terminal, runtime) = Workspace::new_with_extra_env(
+        let (ws, terminal, runtime) = Workspace::new_with_launch(
             initial_cwd,
             rows,
             cols,
@@ -141,6 +168,7 @@ impl App {
             self.event_tx.clone(),
             self.render_notify.clone(),
             self.render_dirty.clone(),
+            launch,
             extra_env,
         )?;
         self.terminal_runtimes.insert(terminal.id.clone(), runtime);

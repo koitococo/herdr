@@ -40,6 +40,7 @@ pub(super) fn command() -> Command {
         .subcommand(machine::command())
         .subcommand(server_command())
         .subcommand(api_command())
+        .subcommand(run_command())
         .subcommand(workspace_command())
         .subcommand(worktree_command())
         .subcommand(tab_command())
@@ -196,6 +197,26 @@ fn api_command() -> Command {
                 .about("Print or write the bundled API schema")
                 .arg(json_flag())
                 .arg(path_option("output", "PATH")),
+        )
+}
+
+pub(super) fn run_command() -> Command {
+    Command::new("run")
+        .about("Run a command in a new Space on the local Herdr server")
+        .arg(
+            option("cwd", "DIR")
+                .value_hint(ValueHint::DirPath)
+                .help("Working directory (defaults to the calling directory)"),
+        )
+        .arg(flag("focus").help("Focus the new Space for the session"))
+        .arg(flag("wait").help("Wait for the command and return its exit status"))
+        .arg(flag("shell").help("Treat the single argument after -- as a shell script"))
+        .arg(
+            required("command", "COMMAND")
+                .last(true)
+                .num_args(1..)
+                .value_hint(ValueHint::CommandWithArguments)
+                .help("Executable and arguments, or one script with --shell"),
         )
 }
 

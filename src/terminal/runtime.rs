@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, Notify};
 
 use crate::events::AppEvent;
 use crate::layout::PaneId;
+use crate::pane::{ExplicitCommand, WorkspaceCommand};
 
 /// Live runtime for a server-owned terminal.
 ///
@@ -166,12 +167,12 @@ impl TerminalRuntime {
         render_notify: Arc<Notify>,
         render_dirty: Arc<RenderSignal>,
     ) -> std::io::Result<Self> {
-        crate::pane::PaneRuntime::spawn_shell_command(
+        Self::spawn_explicit_command(
             pane_id,
             rows,
             cols,
             cwd,
-            command,
+            ExplicitCommand::Regular(WorkspaceCommand::Shell(command)),
             launch_env,
             agent_detection,
             scrollback_limit_bytes,
@@ -181,7 +182,6 @@ impl TerminalRuntime {
             render_notify,
             render_dirty,
         )
-        .map(Self)
     }
 
     // Wrapper mirrors pane runtime construction arguments, including detection policy.
@@ -201,12 +201,51 @@ impl TerminalRuntime {
         render_notify: Arc<Notify>,
         render_dirty: Arc<RenderSignal>,
     ) -> std::io::Result<Self> {
-        crate::pane::PaneRuntime::spawn_argv_command(
+        Self::spawn_explicit_command(
             pane_id,
             rows,
             cols,
             cwd,
-            argv,
+            ExplicitCommand::Regular(WorkspaceCommand::Argv(argv)),
+            launch_env,
+            agent_detection,
+            scrollback_limit_bytes,
+            host_terminal_theme,
+            host_terminal_appearance,
+            events,
+            render_notify,
+            render_dirty,
+        )
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn is_workspace_command(&self) -> bool {
+        self.0.is_workspace_command()
+    }
+
+    // Wrapper mirrors pane runtime construction arguments, including completion and detection.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn_explicit_command(
+        pane_id: PaneId,
+        rows: u16,
+        cols: u16,
+        cwd: std::path::PathBuf,
+        launch: ExplicitCommand<'_>,
+        launch_env: &crate::pane::PaneLaunchEnv,
+        agent_detection: crate::pane::AgentDetection,
+        scrollback_limit_bytes: usize,
+        host_terminal_theme: crate::terminal_theme::TerminalTheme,
+        host_terminal_appearance: Option<crate::terminal_theme::HostAppearance>,
+        events: mpsc::Sender<AppEvent>,
+        render_notify: Arc<Notify>,
+        render_dirty: Arc<RenderSignal>,
+    ) -> std::io::Result<Self> {
+        crate::pane::PaneRuntime::spawn_explicit_command(
+            pane_id,
+            rows,
+            cols,
+            cwd,
+            launch,
             launch_env,
             agent_detection,
             scrollback_limit_bytes,

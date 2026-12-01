@@ -2994,6 +2994,13 @@ impl HeadlessServer {
             return changed;
         }
 
+        if let api::schema::Method::WorkspaceRun(params) = msg.request.method {
+            self.sync_foreground_client_state();
+            self.app
+                .handle_workspace_run(msg.request.id, params, msg.respond_to);
+            return changed;
+        }
+
         // Capture toast and effective pane states before the API call so we can
         // forward resulting client-local notifications. API requests like
         // pane.report_agent trigger handle_internal_event internally, which

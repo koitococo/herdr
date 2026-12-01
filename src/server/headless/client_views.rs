@@ -239,6 +239,7 @@ impl HeadlessServer {
                 | Method::TabCreate(_)
                 | Method::WorkspaceClose(_)
                 | Method::WorkspaceCreate(_)
+                | Method::WorkspaceRun(_)
                 | Method::WorktreeCreate(_)
                 | Method::WorktreeOpen(_)
                 | Method::WorktreeRemove(_)
@@ -344,7 +345,7 @@ impl HeadlessServer {
                 | Method::WorktreeCreate(_)
                 | Method::WorktreeOpen(_)
                 | Method::WorktreeRemove(_)
-        )
+        ) || matches!(method, Method::WorkspaceRun(params) if params.focus)
     }
 
     pub(super) fn deferred_endpoint_navigation_tab_id(response: &[u8]) -> Option<String> {
@@ -917,6 +918,7 @@ impl HeadlessServer {
         };
         let create_focus_requested = match &msg.request.method {
             api::schema::Method::WorkspaceCreate(params) => params.focus,
+            api::schema::Method::WorkspaceRun(params) => params.focus,
             api::schema::Method::TabCreate(params) => params.focus,
             _ => false,
         };

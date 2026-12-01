@@ -485,6 +485,18 @@ fn handle_connection_with_stop(
                 wait_for_output(request_id.clone(), params, &mut stream, api_tx, running)?;
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
+        Method::WorkspaceRun(params) if params.wait => {
+            let response = wait_for_workspace_run(
+                Request {
+                    id: request_id.clone(),
+                    method: Method::WorkspaceRun(params),
+                },
+                &mut stream,
+                api_tx,
+                running,
+            )?;
+            finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
+        }
         method_body => {
             let (response_write_tx, response_write_rx) = std::sync::mpsc::channel();
             let stop_caller = matches!(method_body, Method::ServerStop(_))
@@ -515,6 +527,48 @@ fn handle_connection_with_stop(
                 }
             }
             result
+        }
+    }
+}
+
+fn wait_for_workspace_run(
+    request: Request,
+    stream: &mut LocalStream,
+    api_tx: &ApiRequestSender,
+    running: &Arc<AtomicBool>,
+) -> io::Result<Option<String>> {
+    use std::sync::mpsc::RecvTimeoutError;
+
+    let id = request.id.clone();
+    let (respond_to, response) = std::sync::mpsc::channel();
+    if api_tx
+        .send(ApiRequestMessage {
+            request,
+            respond_to,
+            response_write_complete: None,
+        })
+        .is_err()
+    {
+        return Ok(Some(error_response_json(
+            id,
+            "server_unavailable",
+            "server stopped before launching command".into(),
+        )));
+    }
+    loop {
+        match response.recv_timeout(CONNECTION_POLL_INTERVAL) {
+            Ok(value) => return Ok(Some(value)),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Ok(Some(error_response_json(
+                    id,
+                    "command_status_unavailable",
+                    "command exit status is no longer available".into(),
+                )))
+            }
+            Err(RecvTimeoutError::Timeout) if should_stop_connection(stream, running)? => {
+                return Ok(None)
+            }
+            Err(RecvTimeoutError::Timeout) => {}
         }
     }
 }

@@ -151,6 +151,32 @@ herdr session delete <name> [--json]
 
 需要显式停止默认会话时,把会话名写成 `default`。
 
+## 在新空间中运行命令
+
+```bash
+herdr run [--cwd DIR] [--focus] [--wait] -- COMMAND [ARG ...]
+herdr run [--cwd DIR] [--focus] [--wait] --shell -- 'SCRIPT'
+```
+
+`herdr run` 在同一操作系统用户已启动的本地 Herdr 服务器上创建空间并运行命令。它不会启动服务器,也不支持 `--machine`。工作目录默认为调用方的当前目录;相对 `--cwd` 路径也以该目录为基准解析。
+
+必须写出分隔符 `--`。其后的内容按原样作为命令参数传递,不会被解析为 Herdr 选项,也不会由 shell 解释。如需管道、重定向等 shell 语法,请使用 `--shell`,并将整个脚本用引号括起来作为唯一参数:
+
+```bash
+herdr run --cwd ~/project -- npm test --watch
+herdr run --shell -- 'git status --short | less'
+```
+
+默认情况下,命令一启动就返回工作区创建结果的 JSON,不改变焦点。`--focus` 会将整个会话的焦点切换到新空间,而不只是调用方客户端。`--wait` 会等待命令退出并返回其退出状态,而不是打印创建结果的 JSON。命令输出显示在新窗格中,而不是调用方的终端。
+
+例如,在支持 `sudoedit` 的系统上,可以在新空间中用 `nvim` 打开 `/etc/hosts` 的临时副本,并等待编辑器退出:
+
+```bash
+env -u SUDO_EDITOR VISUAL= EDITOR='herdr run --wait --focus -- nvim' sudo -e /etc/hosts
+```
+
+`sudoedit` 通常优先于 `EDITOR` 检查 `SUDO_EDITOR` 和 `VISUAL`,所以示例取消设置前者并将后者设为空。本地 sudo 策略可能限制可用的编辑器。
+
 ## 工作区
 
 ```bash

@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use crate::api::schema::{
     EventData, EventEnvelope, EventKind, ResponseResult, WorkspaceCloseParams,
     WorkspaceCreateParams, WorkspaceMoveBlockParams, WorkspaceMoveParams, WorkspaceRenameParams,
-    WorkspaceReportMetadataParams, WorkspaceTarget,
+    WorkspaceReportMetadataParams, WorkspaceRunCommand, WorkspaceRunParams, WorkspaceTarget,
 };
 use crate::app::App;
+use crate::pane::{WorkspaceCommand, WorkspaceCommandExit};
 
 use super::super::api_helpers::{normalize_metadata_source, normalize_metadata_ttl};
 use super::responses::{encode_error, encode_success};
@@ -86,6 +87,65 @@ impl App {
                 )
             }
             Err(err) => encode_error(id, "workspace_create_failed", err.to_string()),
+        }
+    }
+
+    pub(crate) fn handle_workspace_run(
+        &mut self,
+        id: String,
+        params: WorkspaceRunParams,
+        respond_to: std::sync::mpsc::Sender<String>,
+    ) {
+        let cwd = PathBuf::from(params.cwd);
+        if !cwd.is_absolute() || !cwd.is_dir() {
+            let _ = respond_to.send(encode_error(
+                id,
+                "invalid_cwd",
+                "workspace.run requires an absolute path to an existing directory",
+            ));
+            return;
+        }
+        let command = match &params.command {
+            WorkspaceRunCommand::Argv { argv } if argv.first().is_some_and(|s| !s.is_empty()) => {
+                WorkspaceCommand::Argv(argv)
+            }
+            WorkspaceRunCommand::Shell { script } if !script.is_empty() => {
+                WorkspaceCommand::Shell(script)
+            }
+            _ => {
+                let _ = respond_to.send(encode_error(id, "invalid_command", "command is empty"));
+                return;
+            }
+        };
+        let on_exit = params.wait.then(|| -> WorkspaceCommandExit {
+            let (id, respond_to) = (id.clone(), respond_to.clone());
+            Box::new(move |exit_code| {
+                let response = match exit_code {
+                    Some(exit_code) => {
+                        encode_success(id, ResponseResult::WorkspaceRunExited { exit_code })
+                    }
+                    None => encode_error(
+                        id,
+                        "command_did_not_exit_normally",
+                        "command was interrupted or its exit status could not be read",
+                    ),
+                };
+                let _ = respond_to.send(response);
+            })
+        });
+        let idx = match self.create_workspace_with_command(cwd, params.focus, command, on_exit) {
+            Ok(idx) => idx,
+            Err(err) => {
+                let _ = respond_to.send(encode_error(id, "workspace_run_failed", err.to_string()));
+                return;
+            }
+        };
+        self.emit_workspace_open_events(idx);
+        if !params.wait {
+            let result = self
+                .workspace_created_result(idx)
+                .expect("new workspace should produce a complete create response");
+            let _ = respond_to.send(encode_success(id, result));
         }
     }
 

@@ -225,11 +225,26 @@ struct PendingAgentRelease {
     until: std::time::Instant,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct SpawnInitialState<'a> {
     detected_agent: Option<Agent>,
     history_ansi: Option<&'a str>,
     windows_powershell_prompt_cwd_reporting: bool,
+    on_exit: Option<WorkspaceCommandExit>,
+    #[cfg(windows)]
+    is_workspace_command: bool,
+}
+
+pub(crate) enum WorkspaceCommand<'a> {
+    Argv(&'a [String]),
+    Shell(&'a str),
+}
+
+pub(crate) type WorkspaceCommandExit = Box<dyn FnOnce(Option<u32>) + Send>;
+
+pub(crate) enum ExplicitCommand<'a> {
+    Regular(WorkspaceCommand<'a>),
+    OneShot(WorkspaceCommand<'a>, Option<WorkspaceCommandExit>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1507,6 +1522,8 @@ pub struct PaneRuntime {
     persistence_cwd: Mutex<Option<std::path::PathBuf>>,
     cwd_process_exited: Arc<AtomicBool>,
     child_wait_completed: Option<Arc<AtomicBool>>,
+    #[cfg(windows)]
+    is_workspace_command: bool,
     kitty_keyboard_flags: Arc<AtomicU16>,
     content_seq: Arc<AtomicU64>,
     content_write_lock: Arc<Mutex<()>>,
@@ -2404,60 +2421,27 @@ impl PaneRuntime {
             cmd,
             "failed to spawn shell",
             SpawnInitialState {
-                detected_agent: None,
                 history_ansi: initial_history_ansi,
                 windows_powershell_prompt_cwd_reporting,
+                ..SpawnInitialState::default()
             },
             AgentDetection::Enabled,
         )
     }
 
-    // Runtime construction needs to thread PTY size, environment, theme, and render hooks together.
-    #[allow(clippy::too_many_arguments)]
-    pub fn spawn_shell_command(
-        pane_id: PaneId,
-        rows: u16,
-        cols: u16,
-        cwd: std::path::PathBuf,
-        command: &str,
-        launch_env: &PaneLaunchEnv,
-        agent_detection: AgentDetection,
-        scrollback_limit_bytes: usize,
-        host_terminal_theme: crate::terminal_theme::TerminalTheme,
-        host_terminal_appearance: Option<crate::terminal_theme::HostAppearance>,
-        events: mpsc::Sender<AppEvent>,
-        render_notify: Arc<Notify>,
-        render_dirty: Arc<RenderSignal>,
-    ) -> std::io::Result<Self> {
-        let mut cmd = crate::platform::pane_custom_command_pty_builder(command);
-        cmd.cwd(crate::platform::normalize_cwd_for_launch(&cwd));
-        apply_pane_terminal_env(&mut cmd);
-        apply_pane_launch_env(&mut cmd, launch_env);
-        Self::spawn_command_builder(
-            pane_id,
-            rows,
-            cols,
-            scrollback_limit_bytes,
-            host_terminal_theme,
-            host_terminal_appearance,
-            events,
-            render_notify,
-            render_dirty,
-            cmd,
-            "failed to spawn command pane",
-            SpawnInitialState::default(),
-            agent_detection,
-        )
+    #[cfg(windows)]
+    pub(crate) fn is_workspace_command(&self) -> bool {
+        self.is_workspace_command
     }
 
     // Runtime construction needs to thread PTY size, environment, theme, render hooks, and detection policy together.
     #[allow(clippy::too_many_arguments)]
-    pub fn spawn_argv_command(
+    pub(crate) fn spawn_explicit_command(
         pane_id: PaneId,
         rows: u16,
         cols: u16,
         cwd: std::path::PathBuf,
-        argv: &[String],
+        launch: ExplicitCommand<'_>,
         launch_env: &PaneLaunchEnv,
         agent_detection: AgentDetection,
         scrollback_limit_bytes: usize,
@@ -2467,17 +2451,54 @@ impl PaneRuntime {
         render_notify: Arc<Notify>,
         render_dirty: Arc<RenderSignal>,
     ) -> std::io::Result<Self> {
-        let Some((program, args)) = argv.split_first() else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "argv must not be empty",
-            ));
+        let (command, initial_state) = match launch {
+            ExplicitCommand::Regular(command) => (command, SpawnInitialState::default()),
+            ExplicitCommand::OneShot(command, on_exit) => (
+                command,
+                SpawnInitialState {
+                    on_exit,
+                    #[cfg(windows)]
+                    is_workspace_command: true,
+                    ..SpawnInitialState::default()
+                },
+            ),
         };
-        let mut cmd = CommandBuilder::new(program);
-        for arg in args {
-            cmd.arg(arg);
-        }
-        cmd.cwd(crate::platform::normalize_cwd_for_launch(&cwd));
+        let cwd = crate::platform::normalize_cwd_for_launch(&cwd);
+        let (mut cmd, spawn_error_message) = match command {
+            WorkspaceCommand::Shell(command) => (
+                crate::platform::pane_custom_command_pty_builder(command),
+                "failed to spawn command pane",
+            ),
+            WorkspaceCommand::Argv(argv) => {
+                let Some((program, args)) = argv.split_first() else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "argv must not be empty",
+                    ));
+                };
+                // CreateProcess resolves the executable before applying the child cwd.
+                #[cfg(windows)]
+                let program_path = {
+                    let path = Path::new(program);
+                    if initial_state.is_workspace_command
+                        && path.is_relative()
+                        && path
+                            .parent()
+                            .is_some_and(|parent| !parent.as_os_str().is_empty())
+                    {
+                        std::borrow::Cow::Owned(cwd.join(path))
+                    } else {
+                        std::borrow::Cow::Borrowed(path)
+                    }
+                };
+                #[cfg(windows)]
+                let program = program_path.as_os_str();
+                let mut cmd = CommandBuilder::new(program);
+                cmd.args(args);
+                (cmd, "failed to spawn argv command pane")
+            }
+        };
+        cmd.cwd(cwd);
         apply_pane_terminal_env(&mut cmd);
         apply_pane_launch_env(&mut cmd, launch_env);
         Self::spawn_command_builder(
@@ -2491,8 +2512,8 @@ impl PaneRuntime {
             render_notify,
             render_dirty,
             cmd,
-            "failed to spawn argv command pane",
-            SpawnInitialState::default(),
+            spawn_error_message,
+            initial_state,
             agent_detection,
         )
     }
@@ -2738,25 +2759,31 @@ impl PaneRuntime {
             let child_wait_completed = child_wait_completed.clone();
             let events = events.clone();
             let rt = tokio::runtime::Handle::current();
+            let on_exit = initial_state.on_exit;
             let mut child = spawned.child;
             if let Some(pid) = child.process_id() {
                 child_pid.store(pid, Ordering::Release);
                 crate::logging::pane_spawned(pane_id.raw(), pid);
             }
             tokio::task::spawn_blocking(move || {
-                let exit_reason = match child.wait() {
+                let (exit_reason, exit_code) = match child.wait() {
                     Ok(status) => {
                         let exit_reason = crate::platform::classify_child_exit(&status);
                         let status_text = format!("{status:?}");
                         crate::logging::pane_exited(pane_id.raw(), &status_text);
-                        exit_reason
+                        let exit_code = (on_exit.is_some() && status.signal().is_none())
+                            .then(|| status.exit_code());
+                        (exit_reason, exit_code)
                     }
                     Err(e) => {
                         crate::logging::pane_exit_failed(pane_id.raw(), &e.to_string());
-                        crate::platform::ChildExitReason::WaitFailed
+                        (crate::platform::ChildExitReason::WaitFailed, None)
                     }
                 };
                 child_wait_completed.store(true, Ordering::Release);
+                if let Some(on_exit) = on_exit {
+                    on_exit(exit_code);
+                }
                 // Use blocking send — PaneDied is critical, must not be dropped
                 if let Err(e) = rt.block_on(events.send(AppEvent::PaneDied {
                     pane_id,
@@ -3280,6 +3307,8 @@ impl PaneRuntime {
             persistence_cwd: Mutex::new(None),
             cwd_process_exited: child_wait_completed.clone(),
             child_wait_completed: Some(child_wait_completed),
+            #[cfg(windows)]
+            is_workspace_command: initial_state.is_workspace_command,
             kitty_keyboard_flags,
             content_seq,
             content_write_lock,
@@ -4073,6 +4102,8 @@ impl PaneRuntime {
                 persistence_cwd: Mutex::new(None),
                 cwd_process_exited: Arc::new(AtomicBool::new(false)),
                 child_wait_completed: None,
+                #[cfg(windows)]
+                is_workspace_command: false,
                 kitty_keyboard_flags: Arc::new(AtomicU16::new(0)),
                 content_seq: Arc::new(AtomicU64::new(0)),
                 content_write_lock: Arc::new(Mutex::new(())),
@@ -4187,12 +4218,14 @@ mod tests {
     #[tokio::test]
     async fn unidentified_text_cache_resets_in_spawned_runtime_without_output() {
         let (events, _event_rx) = mpsc::channel(8);
-        let runtime = PaneRuntime::spawn_shell_command(
+        let runtime = PaneRuntime::spawn_explicit_command(
             PaneId::from_raw(42),
             4,
             20,
             std::env::temp_dir(),
-            "printf 'cache-ready'; exec sleep 30",
+            ExplicitCommand::Regular(WorkspaceCommand::Shell(
+                "printf 'cache-ready'; exec sleep 30",
+            )),
             &PaneLaunchEnv::default(),
             AgentDetection::Enabled,
             0,
@@ -5426,6 +5459,8 @@ mod tests {
             child_pid: Arc::new(AtomicU32::new(0)),
             reported_cwd: Arc::new(Mutex::new(None)),
             child_wait_completed: None,
+            #[cfg(windows)]
+            is_workspace_command: false,
             kitty_keyboard_flags: Arc::new(AtomicU16::new(0)),
             content_seq: Arc::new(AtomicU64::new(0)),
             content_write_lock: Arc::new(Mutex::new(())),
@@ -5466,6 +5501,8 @@ mod tests {
             child_pid: Arc::new(AtomicU32::new(0)),
             reported_cwd: Arc::new(Mutex::new(None)),
             child_wait_completed: None,
+            #[cfg(windows)]
+            is_workspace_command: false,
             kitty_keyboard_flags: Arc::new(AtomicU16::new(0)),
             content_seq: Arc::new(AtomicU64::new(0)),
             content_write_lock: Arc::new(Mutex::new(())),
@@ -6602,12 +6639,14 @@ mod tests {
         let output_path = output_dir.join("out.txt");
         let (events, _event_rx) = mpsc::channel(8);
         // The cwd keeps the temp path out of the shell command line.
-        let runtime = PaneRuntime::spawn_shell_command(
+        let runtime = PaneRuntime::spawn_explicit_command(
             PaneId::from_raw(42),
             24,
             80,
             output_dir.clone(),
-            "printf '%s\\n' \"$fish_handle_reflow\" > out.txt",
+            ExplicitCommand::Regular(WorkspaceCommand::Shell(
+                "printf '%s\\n' \"$fish_handle_reflow\" > out.txt",
+            )),
             &PaneLaunchEnv::default(),
             AgentDetection::Disabled,
             0,
@@ -6643,12 +6682,12 @@ mod tests {
     async fn spawned_pty_reader_aggregates_terminal_bells() {
         let (events, mut event_rx) = mpsc::channel(8);
         let pane_id = PaneId::from_raw(42);
-        let runtime = PaneRuntime::spawn_shell_command(
+        let runtime = PaneRuntime::spawn_explicit_command(
             pane_id,
             24,
             80,
             std::env::temp_dir(),
-            "printf '\\a\\a'; sleep 0.05",
+            ExplicitCommand::Regular(WorkspaceCommand::Shell("printf '\\a\\a'; sleep 0.05")),
             &PaneLaunchEnv::default(),
             AgentDetection::Disabled,
             0,

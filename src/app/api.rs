@@ -543,6 +543,14 @@ impl App {
         let Some(terminal) = self.state.terminals.get(&pane_state.attached_terminal_id) else {
             return RuntimeExitAction::ClosePane;
         };
+        #[cfg(windows)]
+        if self
+            .terminal_runtimes
+            .get(&pane_state.attached_terminal_id)
+            .is_some_and(crate::terminal::TerminalRuntime::is_workspace_command)
+        {
+            return RuntimeExitAction::ClosePane;
+        }
 
         if terminal.respawn_shell_on_exit || self.should_respawn_shell_after_agent_exit(terminal) {
             RuntimeExitAction::RespawnShell
@@ -1064,6 +1072,13 @@ impl App {
             Method::WorkspaceGet(target) => return self.handle_workspace_get(request.id, target),
             Method::WorkspaceCreate(params) => {
                 return self.handle_workspace_create(request.id, params);
+            }
+            Method::WorkspaceRun(_) => {
+                return responses::encode_error(
+                    request.id,
+                    "unsupported",
+                    "workspace.run requires the public API socket",
+                );
             }
             Method::WorkspaceFocus(target) => {
                 return self.handle_workspace_focus(request.id, target);
