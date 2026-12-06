@@ -3243,6 +3243,17 @@ impl HeadlessServer {
                 agent,
             );
 
+            if new_state == crate::detect::AgentState::Idle
+                && self.app.state.toast_config.suppresses_completion_for(
+                    agent
+                        .map(crate::detect::agent_label)
+                        .or(agent_label.as_deref())
+                        .or(prev_agent_label.as_deref()),
+                )
+            {
+                continue;
+            }
+
             if !forwarded_toast_from_state
                 && self.app.state.toast_config.delay_seconds == 0
                 && should_forward_toast_to_clients(self.app.state.toast_config.delivery)

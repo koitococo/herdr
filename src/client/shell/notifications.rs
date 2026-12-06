@@ -384,6 +384,93 @@ mod tests {
     }
 
     #[test]
+    fn completion_filter_leaves_attention_custom_notifications_and_done_state_intact() {
+        use crate::api::schema::AgentStatus;
+        use SemanticNotificationKind::{Custom, Finished, NeedsAttention};
+        use SemanticNotificationSound::{Done, Request};
+
+        let config: Config = toml::from_str(
+            r#"
+            [ui.toast]
+            delivery = "terminal"
+            delay_seconds = 0
+            suppress_completion_for = ["omp", "pi"]
+            "#,
+        )
+        .unwrap();
+        for (label, kind, sound, suppressed) in [
+            ("omp", Finished, Done, true),
+            ("pi", Finished, Done, true),
+            ("codex", Finished, Done, false),
+            ("omp", NeedsAttention, Request, false),
+            ("omp", Custom, Done, false),
+        ] {
+            let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+            let mut snapshot = super::super::tests::snapshot();
+            snapshot.agents.push(crate::protocol::ClientShellAgent {
+                pane_id: "pane_1".into(),
+                workspace_id: "ws_1".into(),
+                tab_id: "background-tab".into(),
+                name: Some(label.into()),
+                display_agent: Some("renamed agent".into()),
+                agent: Some(label.into()),
+                title: None,
+                terminal_title: None,
+                terminal_title_stripped: None,
+                agent_status: AgentStatus::Working,
+                state_change_seq: 1,
+                state_labels: Vec::new(),
+                tokens: Vec::new(),
+                focused: false,
+            });
+            state.set_snapshot(Box::new(snapshot.clone()));
+            snapshot.revision += 1;
+            snapshot.agents[0].agent_status = if kind == NeedsAttention {
+                AgentStatus::Blocked
+            } else {
+                AgentStatus::Idle
+            };
+            snapshot.agents[0].state_change_seq = 2;
+            state.set_snapshot(Box::new(snapshot));
+
+            let (effects, _) = state.receive_notification(
+                &ClientEndpointId::Local,
+                SemanticNotification {
+                    kind,
+                    title: "notification".into(),
+                    body: None,
+                    sound: Some(sound),
+                    agent: (label != "pi").then(|| label.into()),
+                    workspace_id: Some("ws_1".into()),
+                    tab_id: Some("background-tab".into()),
+                    pane_id: (kind != Custom).then(|| "pane_1".into()),
+                    position: None,
+                },
+                std::time::Instant::now(),
+            );
+            if suppressed {
+                assert!(effects.is_empty(), "{label}");
+                assert_eq!(
+                    state.snapshot.as_ref().unwrap().agents[0].agent_status,
+                    AgentStatus::Done,
+                    "{label}",
+                );
+            } else {
+                assert!(
+                    matches!(
+                        effects.as_slice(),
+                        [
+                            ClientShellNotificationEffect::Sound { .. },
+                            ClientShellNotificationEffect::Terminal { .. }
+                        ]
+                    ),
+                    "{label} {kind:?}",
+                );
+            }
+        }
+    }
+
+    #[test]
     fn retiring_one_endpoint_preserves_other_endpoint_notifications() {
         let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
         let mut local = notification();

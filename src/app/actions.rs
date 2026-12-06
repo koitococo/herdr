@@ -1962,6 +1962,15 @@ impl AppState {
         kind: ToastKind,
         expected_state: AgentState,
     ) -> Option<AgentNotificationDelivery> {
+        if kind == ToastKind::Finished
+            && self.toast_config.suppresses_completion_for(
+                known_agent
+                    .map(crate::detect::agent_label)
+                    .or(Some(agent_label.as_str())),
+            )
+        {
+            return None;
+        }
         let terminal_state = self
             .workspaces
             .get(ws_idx)?
@@ -3187,6 +3196,34 @@ mod tests {
             );
         }
         app.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn legacy_completion_filter_preserves_unseen_completion() {
+        for delay_seconds in [0, 1] {
+            let mut app = app_with_workspaces(&["active", "background"]);
+            app.active = Some(0);
+            app.toast_config.delivery = crate::config::ToastDelivery::Herdr;
+            app.toast_config.delay_seconds = delay_seconds;
+            app.toast_config.suppress_completion_for = vec!["omp".into()];
+            let pane_id = app.workspaces[1].tabs[0].root_pane;
+            for state in [AgentState::Working, AgentState::Idle] {
+                app.handle_app_event(AppEvent::StateChanged {
+                    pane_id,
+                    agent: Some(Agent::Omp),
+                    state,
+                    visible_blocker: false,
+                    visible_working: state == AgentState::Working,
+                    process_exited: false,
+                    observed_at: Instant::now(),
+                });
+            }
+            let deliveries = app
+                .drain_due_agent_notifications(Instant::now() + std::time::Duration::from_secs(1));
+            assert!(deliveries.is_empty());
+            assert!(app.toast.is_none());
+            assert!(!app.workspaces[1].panes[&pane_id].seen);
+        }
     }
 
     #[test]

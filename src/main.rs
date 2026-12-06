@@ -374,6 +374,8 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # system = ask the OS notification service directly
 # delivery = "off"
 # delay_seconds = 1
+# Skip completion popups and sounds for exact agent labels, e.g. ["omp"].
+# suppress_completion_for = []
 
 [ui.toast.herdr]
 # position = "bottom-right"

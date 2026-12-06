@@ -200,6 +200,7 @@ fn parse_right_click_passthrough_modifier(value: &str) -> Option<Option<KeyModif
 pub struct ToastConfig {
     pub delivery: ToastDelivery,
     pub delay_seconds: u64,
+    pub suppress_completion_for: Vec<String>,
     pub herdr: HerdrToastConfig,
     pub clipboard: ClipboardToastConfig,
 }
@@ -1295,9 +1296,20 @@ impl Default for ToastConfig {
         Self {
             delivery: ToastDelivery::Off,
             delay_seconds: 1,
+            suppress_completion_for: Vec::new(),
             herdr: HerdrToastConfig::default(),
             clipboard: ClipboardToastConfig::default(),
         }
+    }
+}
+
+impl ToastConfig {
+    pub(crate) fn suppresses_completion_for(&self, agent: Option<&str>) -> bool {
+        agent.is_some_and(|agent| {
+            self.suppress_completion_for
+                .iter()
+                .any(|label| label == agent)
+        })
     }
 }
 
@@ -1329,6 +1341,7 @@ impl<'de> Deserialize<'de> for ToastConfig {
             delivery: Option<ToastDelivery>,
             enabled: Option<bool>,
             delay_seconds: Option<u64>,
+            suppress_completion_for: Vec<String>,
             herdr: HerdrToastConfig,
             clipboard: ClipboardToastConfig,
         }
@@ -1349,6 +1362,7 @@ impl<'de> Deserialize<'de> for ToastConfig {
         Ok(Self {
             delivery,
             delay_seconds,
+            suppress_completion_for: raw.suppress_completion_for,
             herdr: raw.herdr,
             clipboard: raw.clipboard,
         })

@@ -1127,6 +1127,12 @@
           "description": "Seconds to wait before sending finished or needs-input agent notifications. Herdr notifies only if the pane is still in the same state when the delay expires. 0 is instant; valid values are 0 through 3600."
         },
         {
+          "key": "ui.toast.suppress_completion_for",
+          "type": "list of strings",
+          "default": "[]",
+          "description": "Exact agent labels for which Herdr skips completion popups and completion sounds, e.g. [\"omp\"]. Does not affect agent status, needs-attention notifications, explicit notification requests, or notifications sent by the agent itself."
+        },
+        {
           "key": "ui.toast.herdr.position",
           "type": "enum",
           "default": "\"bottom-right\"",

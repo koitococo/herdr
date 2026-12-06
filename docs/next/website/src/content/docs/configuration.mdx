@@ -438,12 +438,15 @@ Herdr can notify you when a background agent finishes or needs input:
 [ui.toast]
 delivery = "herdr"
 delay_seconds = 1
+# suppress_completion_for = ["omp"]
 
 [ui.toast.herdr]
 position = "bottom-right"
 ```
 
 Choose `herdr` for an in-app toast, `terminal` for an outer-terminal notification that also works over SSH, `system` for the local OS notification service, or `off` to disable popups. Herdr suppresses popups for the active tab. Search `ui.toast` in the [Config reference](/docs/config-reference/) for positions, delay behavior, and clipboard feedback settings.
+
+Uncomment `suppress_completion_for = ["omp"]` to skip Herdr's completion popups and completion sounds for OMP. The list matches exact agent labels and defaults to empty (`[]`). It does not change agent status, needs-attention notifications, notifications sent with `herdr notification show`, or notifications sent by the agent itself.
 
 On macOS, `system` tries `terminal-notifier` first and falls back to `/usr/bin/osascript` when it is unavailable or fails. The fallback appears as Script Editor in Notification Center and cannot activate the hosting terminal. Install `terminal-notifier` with `brew install terminal-notifier`. For a supported, detected terminal, it can activate the terminal app when you click the notification. Alternatively, choose `terminal` to let a supported outer terminal own the notification.
 

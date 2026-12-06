@@ -108,11 +108,25 @@ impl HeadlessServer {
         ))
     }
 
+    fn suppresses_legacy_completion(&self, update: &crate::app::actions::PaneStateUpdate) -> bool {
+        update.state == crate::detect::AgentState::Idle
+            && self.app.state.toast_config.suppresses_completion_for(
+                update
+                    .known_agent
+                    .or(update.previous_known_agent)
+                    .map(crate::detect::agent_label)
+                    .or(update.agent_label.as_deref())
+                    .or(update.previous_agent_label.as_deref()),
+            )
+    }
+
     fn forward_pane_state_update_notifications_to_clients(
         &mut self,
         update: &crate::app::actions::PaneStateUpdate,
     ) {
-        if self.app.state.toast_config.delay_seconds != 0 {
+        if self.app.state.toast_config.delay_seconds != 0
+            || self.suppresses_legacy_completion(update)
+        {
             return;
         }
 
@@ -363,9 +377,10 @@ impl HeadlessServer {
                 // sound policy so reloads can keep server-side notification policy live.
                 self.sync_foreground_client_state();
                 let pane_updates = self.app.handle_internal_event_with_pane_updates(ev);
-                let suppress_completion = pane_updates
-                    .iter()
-                    .any(|update| update.pane_id == pane_id_val && update.suppress_completion);
+                let suppress_completion = pane_updates.iter().any(|update| {
+                    update.pane_id == pane_id_val
+                        && (update.suppress_completion || self.suppresses_legacy_completion(update))
+                });
                 for update in pane_updates
                     .iter()
                     .filter(|update| update.pane_id == pane_id_val)
@@ -465,9 +480,10 @@ impl HeadlessServer {
 
                 self.sync_foreground_client_state();
                 let pane_updates = self.app.handle_internal_event_with_pane_updates(ev);
-                let suppress_completion = pane_updates
-                    .iter()
-                    .any(|update| update.pane_id == pane_id_val && update.suppress_completion);
+                let suppress_completion = pane_updates.iter().any(|update| {
+                    update.pane_id == pane_id_val
+                        && (update.suppress_completion || self.suppresses_legacy_completion(update))
+                });
                 for update in pane_updates
                     .iter()
                     .filter(|update| update.pane_id == pane_id_val)

@@ -345,6 +345,20 @@ impl ClientShellState {
             return NotificationValidation::AwaitingSnapshot;
         };
         match event.kind {
+            SemanticNotificationKind::Finished
+                if event
+                    .agent
+                    .as_deref()
+                    .or(agent.agent.as_deref())
+                    .is_some_and(|agent| {
+                        self.config
+                            .toast_suppress_completion_for
+                            .iter()
+                            .any(|label| label == agent)
+                    }) =>
+            {
+                NotificationValidation::Stale
+            }
             SemanticNotificationKind::NeedsAttention
                 if agent.agent_status == crate::api::schema::AgentStatus::Blocked =>
             {
