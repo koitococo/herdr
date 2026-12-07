@@ -44,6 +44,7 @@ pub(super) fn run(args: &[String]) -> io::Result<i32> {
         id: "cli:run".into(),
         method: Method::WorkspaceRun(WorkspaceRunParams {
             cwd,
+            label: matches.remove_one::<String>("title"),
             focus: matches.get_flag("focus"),
             wait,
             command,

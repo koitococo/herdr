@@ -16,6 +16,8 @@ fn workspace_run_launches_literal_argv_in_a_background_workspace() {
             "run",
             "--cwd",
             "directory with spaces",
+            "--title",
+            "监视 tests",
             "--",
             "/bin/sh",
             "-c",
@@ -26,6 +28,7 @@ fn workspace_run_launches_literal_argv_in_a_background_workspace() {
             "--help",
             "--session",
             "--no-create",
+            "--title",
         ],
         &base,
     );
@@ -34,8 +37,9 @@ fn workspace_run_launches_literal_argv_in_a_background_workspace() {
         original["result"]["workspace"]["workspace_id"]
     );
     assert_eq!(created["result"]["workspace"]["focused"], false);
+    assert_eq!(created["result"]["workspace"]["label"], "监视 tests");
     let expected = format!(
-        "{}\nliteral ; $HOME *.txt\n\n--help\n--session\n--no-create\n",
+        "{}\nliteral ; $HOME *.txt\n\n--help\n--session\n--no-create\n--title\n",
         cwd.canonicalize().unwrap().display()
     );
     assert!(wait_until(
@@ -77,6 +81,8 @@ fn workspace_run_waits_for_the_focused_command_and_returns_its_status() {
             "run",
             "--wait",
             "--focus",
+            "--title",
+            "Focused script",
             "--shell",
             "--",
             "printf ready > ready && read -r line; exit 42",
@@ -102,6 +108,7 @@ fn workspace_run_waits_for_the_focused_command_and_returns_its_status() {
         focused["workspace_id"],
         original["result"]["workspace"]["workspace_id"]
     );
+    assert_eq!(focused["label"], "Focused script");
     let panes = run_cli_json(
         &socket,
         &[
@@ -155,6 +162,7 @@ fn workspace_run_rejects_invalid_invocations_before_connecting() {
     for args in [
         &["run", "/bin/sh"][..],
         &["run", "--wait", "--"][..],
+        &["run", "--title", "--", "/bin/sh"][..],
         &["run", "--shell", "--", "echo", "hello"][..],
         &[
             "run",

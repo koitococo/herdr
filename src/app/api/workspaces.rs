@@ -140,6 +140,11 @@ impl App {
                 return;
             }
         };
+        if let Some(label) = params.label {
+            let workspace = &mut self.state.workspaces[idx];
+            workspace.set_custom_name(label);
+            crate::logging::workspace_renamed(&workspace.id);
+        }
         self.emit_workspace_open_events(idx);
         if !params.wait {
             let result = self

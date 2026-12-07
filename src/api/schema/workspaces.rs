@@ -31,6 +31,8 @@ cli_params! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkspaceRunParams {
     pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub focus: bool,
     pub wait: bool,
     pub command: WorkspaceRunCommand,

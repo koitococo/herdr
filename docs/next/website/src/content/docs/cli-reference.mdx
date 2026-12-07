@@ -158,16 +158,18 @@ Use `default` as the session name when you need to stop the default session expl
 ## Run a command in a new Space
 
 ```bash
-herdr run [--cwd DIR] [--focus] [--wait] -- COMMAND [ARG ...]
-herdr run [--cwd DIR] [--focus] [--wait] --shell -- 'SCRIPT'
+herdr run [--cwd DIR] [--title TITLE] [--focus] [--wait] -- COMMAND [ARG ...]
+herdr run [--cwd DIR] [--title TITLE] [--focus] [--wait] --shell -- 'SCRIPT'
 ```
 
 `herdr run` starts a command in a new Space on an already running local Herdr server under the same OS user. It does not start a server or support `--machine`. The working directory defaults to the calling directory; a relative `--cwd` is resolved from there.
 
+Use `--title` to name the new Space.
+
 The literal `--` is required. Everything after it is passed as command arguments, not parsed as Herdr options or interpreted by a shell. For shell syntax such as pipes or redirects, use `--shell` with exactly one quoted script:
 
 ```bash
-herdr run --cwd ~/project -- npm test --watch
+herdr run --title "Watch tests" --cwd ~/project -- npm test --watch
 herdr run --shell -- 'git status --short | less'
 ```
 
