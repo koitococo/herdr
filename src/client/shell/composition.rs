@@ -61,6 +61,7 @@ impl ClientShellState {
             collapsed_endpoints: &self.collapsed_endpoints,
             collapsed_groups: &self.collapsed_groups,
             remote_collapsed_groups: &self.remote_collapsed_groups,
+            pinned_workspace_ids: &self.pinned_workspace_ids,
             workspace_scroll: &mut self.workspace_scroll,
             tab_scroll: &mut self.tab_scroll,
             reveal_focused_workspace: &mut self.reveal_focused_workspace,
@@ -215,6 +216,7 @@ impl ClientShellState {
                 collapsed_endpoints: &self.collapsed_endpoints,
                 collapsed_groups: &self.collapsed_groups,
                 remote_collapsed_groups: &self.remote_collapsed_groups,
+                pinned_workspace_ids: &self.pinned_workspace_ids,
                 workspace_scroll: &mut self.workspace_scroll,
                 tab_scroll: &mut self.tab_scroll,
                 reveal_focused_workspace: &mut self.reveal_focused_workspace,
@@ -601,6 +603,7 @@ impl ClientShellState {
                 Rect::new(0, 0, cols, rows),
                 snapshot,
                 &self.endpoints,
+                &self.pinned_workspace_ids,
                 &self.active_endpoint_id,
                 &self.config,
                 self.navigate_workspace_id

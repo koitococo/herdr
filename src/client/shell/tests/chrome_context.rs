@@ -239,6 +239,99 @@ fn context_menus_capture_stable_targets_and_route_actions() {
 }
 
 #[test]
+fn space_pin_context_menu_toggles_only_local_chrome() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+
+    for (label, expected_pins) in [("Pin Space", &["ws_1"][..]), ("Unpin Space", &[][..])] {
+        state.compose(106, 20).expect("composed frame");
+        let workspace = state.hits.workspaces[0].rect;
+        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: workspace.x + 2,
+            row: workspace.y,
+            modifiers: KeyModifiers::empty(),
+        })]);
+        let Some(ClientShellOverlay::ContextMenu(menu)) = state.overlay.as_ref() else {
+            panic!("Space context menu");
+        };
+        let items = menu.items();
+        assert_eq!(items.last().map(|item| item.label), Some(label));
+        state.compose(106, 20).expect("Space context menu");
+        let action = state.hits.context_menu_rows[items.len() - 1].0;
+        let outcome =
+            state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: action.x + 1,
+                row: action.y,
+                modifiers: KeyModifiers::empty(),
+            })]);
+        assert!(outcome.repaint);
+        assert!(outcome.actions.is_empty());
+        assert!(outcome.requests.is_empty());
+        assert_eq!(
+            state.pinned_workspace_ids_for_endpoint(&ClientEndpointId::Local),
+            expected_pins
+        );
+    }
+}
+
+#[test]
+fn space_pin_reordering_rejects_invalid_or_unchanged_drops() {
+    let mut initial = snapshot();
+    let template = initial.workspaces[0].clone();
+    for (number, id) in [(2, "ws_2"), (3, "ws_stale"), (4, "ws_unpinned")] {
+        initial.workspaces.push(ClientShellWorkspace {
+            workspace_id: id.into(),
+            number,
+            focused: false,
+            ..template.clone()
+        });
+    }
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(initial.clone()));
+    for id in ["ws_1", "ws_2", "ws_stale"] {
+        state.toggle_workspace_pin(id.into(), &mut ClientShellInput::default());
+    }
+    initial.revision += 1;
+    initial
+        .workspaces
+        .retain(|workspace| workspace.workspace_id != "ws_stale");
+    state.set_snapshot(Box::new(initial));
+
+    let mut outcome = ClientShellInput::default();
+    state.toggle_workspace_pin("ws_unknown".into(), &mut outcome);
+    assert!(!outcome.repaint);
+    for (source, before) in [
+        ("ws_unpinned", Some("ws_1")),
+        ("ws_1", Some("ws_unknown")),
+        ("ws_1", Some("ws_unpinned")),
+        ("ws_1", Some("ws_stale")),
+        ("ws_stale", Some("ws_1")),
+        ("ws_1", Some("ws_1")),
+        ("ws_1", Some("ws_2")),
+        ("ws_2", None),
+    ] {
+        state.move_workspace_pin(source, before, &mut outcome);
+        assert!(!outcome.repaint, "{source} before {before:?}");
+        assert_eq!(
+            state.pinned_workspace_ids_for_endpoint(&ClientEndpointId::Local),
+            ["ws_1", "ws_2", "ws_stale"]
+        );
+    }
+
+    state.move_workspace_pin("ws_1", None, &mut outcome);
+    assert!(outcome.repaint);
+    assert_eq!(
+        state.pinned_workspace_ids_for_endpoint(&ClientEndpointId::Local),
+        ["ws_2", "ws_stale", "ws_1"]
+    );
+    assert!(outcome.actions.is_empty());
+    assert!(outcome.requests.is_empty());
+}
+
+#[test]
 fn global_menu_opens_from_sidebar_and_routes_client_actions() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));

@@ -527,6 +527,7 @@ pub(super) enum ClientContextMenuAction {
     Zoom,
     ToggleRightClickPassthrough,
     ClosePane,
+    ToggleSpacePin,
 }
 
 #[derive(Debug)]
@@ -538,6 +539,7 @@ pub(super) enum ClientContextMenuTarget {
         has_worktree_children: bool,
         close_group: bool,
         collapsed: bool,
+        pinned: bool,
     },
     Tab {
         endpoint_id: ClientEndpointId,
@@ -901,6 +903,7 @@ pub(crate) struct ClientShellState {
     pub(super) tab_press: Option<ClientTabPress>,
     pub(super) collapsed_groups: HashSet<String>,
     pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
+    pub(super) pinned_workspace_ids: HashMap<ClientEndpointId, Vec<String>>,
     pub(super) workspace_scroll: usize,
     pub(super) agent_scroll: usize,
     pub(super) pending_agent_reveal: Option<(ClientEndpointId, String)>,
@@ -1013,11 +1016,12 @@ pub(super) struct WorkspaceEntry {
     pub(super) index: usize,
     pub(super) indented: bool,
     pub(super) last_child: bool,
+    pub(super) pinned: bool,
 }
 
 impl ClientShellState {
     pub(crate) fn new(mut config: ClientShellConfig) -> Self {
-        let preferences = config.preferences.clone();
+        let preferences = std::mem::take(&mut config.preferences);
         let local_config_diagnostic = config.startup_config_diagnostic.take();
         let overlay = config
             .startup_onboarding
@@ -1052,6 +1056,21 @@ impl ClientShellState {
                 .or_default()
                 .extend(saved.collapsed_groups);
         }
+        let pinned_workspace_ids = preferences
+            .pinned_workspace_ids
+            .into_iter()
+            .filter_map(|(key, pins)| {
+                let endpoint_id = if key == "local" {
+                    ClientEndpointId::Local
+                } else {
+                    let profile_id =
+                        crate::client::endpoint::ProfileId::parse(key.strip_prefix("ssh:")?)
+                            .ok()?;
+                    ClientEndpointId::Ssh(profile_id)
+                };
+                Some((endpoint_id, pins))
+            })
+            .collect();
         Self {
             machine_diagnostics: Default::default(),
             config,
@@ -1079,6 +1098,7 @@ impl ClientShellState {
             tab_press: None,
             collapsed_groups: preferences.collapsed_groups.into_iter().collect(),
             remote_collapsed_groups,
+            pinned_workspace_ids,
             workspace_scroll: 0,
             agent_scroll: 0,
             pending_agent_reveal: None,
@@ -1209,20 +1229,119 @@ impl ClientShellState {
         }
     }
 
+    pub(super) fn pinned_workspace_ids_for_endpoint(
+        &self,
+        endpoint_id: &ClientEndpointId,
+    ) -> &[String] {
+        self.pinned_workspace_ids
+            .get(endpoint_id)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn toggle_workspace_pin(
+        &mut self,
+        workspace_id: String,
+        outcome: &mut ClientShellInput,
+    ) {
+        if !self.snapshot.as_deref().is_some_and(|snapshot| {
+            snapshot
+                .workspaces
+                .iter()
+                .any(|workspace| workspace.workspace_id == workspace_id)
+        }) {
+            return;
+        }
+        let pins = self
+            .pinned_workspace_ids
+            .entry(self.active_endpoint_id.clone())
+            .or_default();
+        if let Some(index) = pins.iter().position(|id| id == &workspace_id) {
+            pins.remove(index);
+        } else {
+            pins.push(workspace_id);
+        }
+        outcome.repaint = true;
+        self.persist_chrome_preferences(outcome);
+    }
+
+    pub(super) fn move_workspace_pin(
+        &mut self,
+        workspace_id: &str,
+        before_workspace_id: Option<&str>,
+        outcome: &mut ClientShellInput,
+    ) {
+        let Some(snapshot) = self.snapshot.as_deref() else {
+            return;
+        };
+        let workspace_exists = |id: &str| {
+            snapshot
+                .workspaces
+                .iter()
+                .any(|workspace| workspace.workspace_id == id)
+        };
+        let Some(pins) = self.pinned_workspace_ids.get_mut(&self.active_endpoint_id) else {
+            return;
+        };
+        let Some(from) = pins.iter().position(|id| id == workspace_id) else {
+            return;
+        };
+        let before = if let Some(target) = before_workspace_id {
+            let Some(index) = pins.iter().position(|id| id == target) else {
+                return;
+            };
+            if !workspace_exists(target) {
+                return;
+            }
+            index
+        } else {
+            pins.len()
+        };
+        let to = before - usize::from(from < before);
+        if from == to || !workspace_exists(workspace_id) {
+            return;
+        }
+        let crossed = if from < to {
+            &pins[from + 1..=to]
+        } else {
+            &pins[to..from]
+        };
+        if !crossed.iter().any(|id| workspace_exists(id)) {
+            return;
+        }
+        if from < to {
+            pins[from..=to].rotate_left(1);
+        } else {
+            pins[to..=from].rotate_right(1);
+        }
+        outcome.repaint = true;
+        self.persist_chrome_preferences(outcome);
+    }
+
     pub(super) fn navigation_workspace_entries(
         &self,
         snapshot: &ClientShellSnapshot,
     ) -> Vec<WorkspaceEntry> {
-        let empty_collapsed_groups = HashSet::new();
-        if self.mobile_layout_active() {
-            render::workspace_entries(snapshot, &empty_collapsed_groups)
-        } else {
-            render::workspace_entries(
-                snapshot,
-                self.collapsed_groups_for_endpoint(&self.active_endpoint_id)
-                    .unwrap_or(&empty_collapsed_groups),
-            )
+        let pinned_ids = self.pinned_workspace_ids_for_endpoint(&self.active_endpoint_id);
+        let mobile = self.mobile_layout_active();
+        if !mobile
+            && self.sidebar_collapsed
+            && self.pending_pane_surface.is_none()
+            && self.pane_surface_generation == self.active_snapshot_generation
+            && self
+                .pane_surface
+                .as_ref()
+                .is_some_and(|surface| surface.projection_revision == snapshot.revision)
+        {
+            return render::compact_workspace_entries(snapshot, pinned_ids).collect();
         }
+        let empty_collapsed_groups = HashSet::new();
+        let collapsed_groups = if mobile {
+            &empty_collapsed_groups
+        } else {
+            self.collapsed_groups_for_endpoint(&self.active_endpoint_id)
+                .unwrap_or(&empty_collapsed_groups)
+        };
+        render::workspace_entries_with_pins(snapshot, collapsed_groups, pinned_ids)
     }
 
     pub(super) fn reveal_workspace(&mut self, workspace_id: &str) {

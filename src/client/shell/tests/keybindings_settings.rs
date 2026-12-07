@@ -166,7 +166,7 @@ fn remote_client_preferences_process_child() {
 }
 
 #[test]
-fn manual_client_chrome_preferences_round_trip_per_endpoint() {
+fn manual_client_chrome_preferences_and_space_pins_round_trip_per_endpoint() {
     let path = std::env::temp_dir().join(format!(
         "herdr-client-shell-prefs-{}.json",
         std::process::id()
@@ -189,9 +189,23 @@ fn manual_client_chrome_preferences_round_trip_per_endpoint() {
     state
         .remote_collapsed_groups
         .insert(remote_id.clone(), HashSet::from(["/repo".to_owned()]));
-    state.persist_chrome_preferences(&mut ClientShellInput::default());
+    let mut initial = snapshot();
+    initial.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        number: 2,
+        focused: false,
+        ..initial.workspaces[0].clone()
+    });
+    state.set_snapshot(Box::new(initial));
+    let mut outcome = ClientShellInput::default();
+    state.toggle_workspace_pin("ws_1".into(), &mut outcome);
+    state.active_endpoint_id = remote_id.clone();
+    state.toggle_workspace_pin("ws_1".into(), &mut outcome);
+    state.toggle_workspace_pin("ws_2".into(), &mut outcome);
+    state.move_workspace_pin("ws_2", Some("ws_1"), &mut outcome);
     let stored = std::fs::read_to_string(&path).expect("stored client chrome preferences");
     assert!(stored.contains(profile.id.as_str()));
+    assert!(stored.contains(&remote_id.storage_key()));
     assert!(stored.contains("repo-one"));
     assert!(!stored.contains(&profile.label));
     assert!(!stored.contains(&profile.target));
@@ -213,6 +227,19 @@ fn manual_client_chrome_preferences_round_trip_per_endpoint() {
         reloaded.remote_collapsed_groups.get(&remote_id),
         Some(&HashSet::from(["/repo".to_owned()]))
     );
+    assert_eq!(
+        reloaded.pinned_workspace_ids_for_endpoint(&ClientEndpointId::Local),
+        ["ws_1"]
+    );
+    assert_eq!(
+        reloaded.pinned_workspace_ids_for_endpoint(&remote_id),
+        ["ws_2", "ws_1"]
+    );
+    let other_profile =
+        SavedSshEndpoint::new("Other", &profile.target, "agents").expect("other SSH profile");
+    assert!(reloaded
+        .pinned_workspace_ids_for_endpoint(&ClientEndpointId::Ssh(other_profile.id))
+        .is_empty());
     let mut reloaded = reloaded;
     reloaded.persist_chrome_preferences(&mut ClientShellInput::default());
     let stored_again = std::fs::read_to_string(&path).expect("restored client chrome preferences");

@@ -6,45 +6,45 @@ impl ClientContextMenuOverlay {
 
         let item = |label, action| ClientContextMenuItem { label, action };
         match &self.target {
-            ClientContextMenuTarget::Workspace { is_git: false, .. } => {
-                vec![item("Rename", Action::Rename), item("Close", Action::Close)]
-            }
             ClientContextMenuTarget::Workspace {
-                is_linked_worktree: false,
-                has_worktree_children: false,
-                ..
-            } => vec![
-                item("Rename", Action::Rename),
-                item("Close", Action::Close),
-                item("New worktree", Action::NewWorktree),
-                item("Open worktree...", Action::OpenWorktree),
-            ],
-            ClientContextMenuTarget::Workspace {
-                is_linked_worktree: true,
-                ..
-            } => vec![
-                item("Rename", Action::Rename),
-                item("Close", Action::Close),
-                item("Delete worktree checkout...", Action::RemoveWorktree),
-            ],
-            ClientContextMenuTarget::Workspace {
-                has_worktree_children: true,
+                is_git,
+                is_linked_worktree,
+                has_worktree_children,
                 close_group,
                 collapsed,
+                pinned,
                 ..
-            } => vec![
-                item("Rename", Action::Rename),
-                item(
-                    if *close_group { "Close group" } else { "Close" },
-                    Action::Close,
-                ),
-                item("New worktree", Action::NewWorktree),
-                item("Open worktree...", Action::OpenWorktree),
-                item(
-                    if *collapsed { "Expand" } else { "Collapse" },
-                    Action::ToggleGroup,
-                ),
-            ],
+            } => {
+                let mut items = Vec::with_capacity(6);
+                items.extend([
+                    item("Rename", Action::Rename),
+                    item(
+                        if *close_group { "Close group" } else { "Close" },
+                        Action::Close,
+                    ),
+                ]);
+                if *is_git {
+                    if *is_linked_worktree {
+                        items.push(item("Delete worktree checkout...", Action::RemoveWorktree));
+                    } else {
+                        items.extend([
+                            item("New worktree", Action::NewWorktree),
+                            item("Open worktree...", Action::OpenWorktree),
+                        ]);
+                        if *has_worktree_children {
+                            items.push(item(
+                                if *collapsed { "Expand" } else { "Collapse" },
+                                Action::ToggleGroup,
+                            ));
+                        }
+                    }
+                }
+                items.push(item(
+                    if *pinned { "Unpin Space" } else { "Pin Space" },
+                    Action::ToggleSpacePin,
+                ));
+                items
+            }
             ClientContextMenuTarget::Tab { .. } => vec![
                 item("New tab", Action::NewTab),
                 item("Rename", Action::Rename),
@@ -108,6 +108,9 @@ impl ClientShellState {
         let collapsed = worktree.is_some_and(|worktree| {
             self.group_is_collapsed(&self.active_endpoint_id, &worktree.key)
         });
+        let pinned = self
+            .pinned_workspace_ids_for_endpoint(&self.active_endpoint_id)
+            .contains(&workspace_id);
         self.overlay = Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
             target: ClientContextMenuTarget::Workspace {
                 workspace_id,
@@ -116,6 +119,7 @@ impl ClientShellState {
                 has_worktree_children,
                 close_group,
                 collapsed,
+                pinned,
             },
             x,
             y,
@@ -275,6 +279,9 @@ impl ClientShellState {
                     self.toggle_collapsed_group(&endpoint_id, key);
                     self.persist_chrome_preferences(outcome);
                 }
+            }
+            ClientContextMenuAction::ToggleSpacePin => {
+                self.toggle_workspace_pin(workspace_id, outcome);
             }
             _ => {}
         }

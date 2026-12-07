@@ -365,6 +365,7 @@ pub(super) fn render_mobile_switcher(
     area: Rect,
     snapshot: &ClientShellSnapshot,
     endpoints: &[ClientShellEndpoint],
+    pinned_workspace_ids: &HashMap<ClientEndpointId, Vec<String>>,
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
     selected_workspace_id: Option<&WorkspaceNavigationTarget>,
@@ -439,6 +440,7 @@ pub(super) fn render_mobile_switcher(
     let items = mobile_items(
         snapshot,
         endpoints,
+        pinned_workspace_ids,
         active_endpoint_id,
         config,
         selected_workspace_id,
@@ -575,6 +577,7 @@ fn render_close_button(buffer: &mut Buffer, area: Rect, palette: &Palette) {
 fn mobile_items(
     snapshot: &ClientShellSnapshot,
     endpoints: &[ClientShellEndpoint],
+    pinned_workspace_ids: &HashMap<ClientEndpointId, Vec<String>>,
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
     selected_workspace_id: Option<&WorkspaceNavigationTarget>,
@@ -754,7 +757,14 @@ fn mobile_items(
         palette,
     ));
     for endpoint in super::aggregate_navigation::cached_endpoint_snapshots(endpoints) {
-        for entry in super::render::workspace_entries(endpoint.snapshot, &HashSet::new()) {
+        let pinned_ids = pinned_workspace_ids
+            .get(endpoint.endpoint_id)
+            .map_or(&[][..], Vec::as_slice);
+        for entry in super::render::workspace_entries_with_pins(
+            endpoint.snapshot,
+            &HashSet::new(),
+            pinned_ids,
+        ) {
             let Some(workspace) = endpoint.snapshot.workspaces.get(entry.index) else {
                 continue;
             };
@@ -778,7 +788,9 @@ fn mobile_items(
             } else {
                 palette.panel_bg
             };
-            let connector = if entry.indented {
+            let connector = if entry.pinned {
+                "↑ "
+            } else if entry.indented {
                 if entry.last_child {
                     "└─ "
                 } else {

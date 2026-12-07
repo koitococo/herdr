@@ -108,17 +108,9 @@ impl ClientShellState {
             let Some(snapshot) = endpoint.snapshot.as_deref() else {
                 continue;
             };
+            let pinned_ids = self.pinned_workspace_ids_for_endpoint(&endpoint.endpoint_id);
             let entries = if self.sidebar_collapsed && !mobile && surface_available {
-                snapshot
-                    .workspaces
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| WorkspaceEntry {
-                        index,
-                        indented: false,
-                        last_child: false,
-                    })
-                    .collect()
+                render::compact_workspace_entries(snapshot, pinned_ids).collect()
             } else {
                 let collapsed_groups = if mobile && surface_available {
                     &empty_collapsed_groups
@@ -126,7 +118,7 @@ impl ClientShellState {
                     self.collapsed_groups_for_endpoint(&endpoint.endpoint_id)
                         .unwrap_or(&empty_collapsed_groups)
                 };
-                render::workspace_entries(snapshot, collapsed_groups)
+                render::workspace_entries_with_pins(snapshot, collapsed_groups, pinned_ids)
             };
             for entry in entries {
                 targets.push(WorkspaceNavigationTarget {

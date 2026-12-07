@@ -124,6 +124,7 @@ pub(crate) fn render_collapsed_sidebar(
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
     selected_workspace_id: Option<&str>,
+    pinned_ids: &[String],
     hits: &mut ShellHitMap,
 ) {
     let palette = &config.palette;
@@ -131,12 +132,11 @@ pub(crate) fn render_collapsed_sidebar(
     let active_background = workspace_active_background(palette, selected_workspace_id.is_some());
     render_sidebar_background(buffer, area, palette);
     let workspace_area = collapsed_workspace_area(area);
-    for (index, workspace) in snapshot
-        .workspaces
-        .iter()
+    for (index, entry) in compact_workspace_entries(snapshot, pinned_ids)
         .take(workspace_area.height as usize)
         .enumerate()
     {
+        let workspace = &snapshot.workspaces[entry.index];
         let rect = Rect::new(
             workspace_area.x,
             workspace_area.y + index as u16,
@@ -158,20 +158,20 @@ pub(crate) fn render_collapsed_sidebar(
         } else {
             Style::default().fg(palette.overlay0)
         };
-        put_text(
-            buffer,
-            rect.x,
-            rect.y,
-            rect.width.min(2),
-            &format!("{:<2}", index + 1),
-            number_style,
-        );
+        let (number, number_width) = if entry.pinned {
+            let number = format!("{}↑", index + 1);
+            let width = super::render::display_width(&number).min(rect.width);
+            (number, width)
+        } else {
+            (format!("{:<2}", index + 1), rect.width.min(2))
+        };
+        put_text(buffer, rect.x, rect.y, number_width, &number, number_style);
         let status = workspace.agent_status;
         put_text(
             buffer,
-            rect.x.saturating_add(2),
+            rect.x.saturating_add(number_width),
             rect.y,
-            rect.width.saturating_sub(2),
+            rect.width.saturating_sub(number_width),
             status_icon(status, config.status_indicators),
             Style::default().fg(status_color(status, palette)),
         );
@@ -242,7 +242,8 @@ pub(crate) fn render_sidebar(
             .add_modifier(Modifier::BOLD),
     );
 
-    let entries = workspace_entries(snapshot, state.collapsed_groups);
+    let pinned_ids = state.pinned_workspace_ids_for_endpoint(state.active_endpoint_id);
+    let entries = workspace_entries_with_pins(snapshot, state.collapsed_groups, pinned_ids);
     let body = geometry.workspace_body;
     hits.workspace_body = body;
     let row_heights = entries
@@ -254,7 +255,13 @@ pub(crate) fn render_sidebar(
                 .map(|workspace| {
                     workspace_rows(
                         workspace,
-                        displayed_workspace_status(snapshot, workspace, state.collapsed_groups),
+                        displayed_workspace_status(
+                            snapshot,
+                            workspace,
+                            entry,
+                            state.collapsed_groups,
+                            pinned_ids,
+                        ),
                         entry.indented,
                         &config.spaces,
                     )
@@ -312,7 +319,13 @@ pub(crate) fn render_sidebar(
         let Some(workspace) = snapshot.workspaces.get(entry.index) else {
             continue;
         };
-        let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
+        let status = displayed_workspace_status(
+            snapshot,
+            workspace,
+            entry,
+            state.collapsed_groups,
+            pinned_ids,
+        );
         let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
         let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
         if y.saturating_add(row_height) > body.bottom() {
@@ -343,12 +356,13 @@ pub(crate) fn render_sidebar(
             dragged,
             palette,
         );
-        let group_toggle = render_parent_group_toggle(
+        let group_toggle = render_workspace_decoration(
             buffer,
             rect,
             snapshot,
-            entry.index,
+            entry,
             state.collapsed_groups,
+            pinned_ids,
             palette,
         );
         hits.workspaces.push(WorkspaceHit {
@@ -431,8 +445,79 @@ pub(crate) fn workspace_entries(
     snapshot: &ClientShellSnapshot,
     collapsed_groups: &HashSet<String>,
 ) -> Vec<WorkspaceEntry> {
-    let mut members = HashMap::<&str, Vec<usize>>::new();
+    workspace_entries_with_pins(snapshot, collapsed_groups, &[])
+}
+
+fn project_workspace_pins<'a>(
+    snapshot: &ClientShellSnapshot,
+    pinned_ids: &'a [String],
+) -> (HashMap<&'a str, Option<usize>>, Vec<WorkspaceEntry>) {
+    let mut pins = pinned_ids
+        .iter()
+        .map(|id| (id.as_str(), None))
+        .collect::<HashMap<_, _>>();
+    if pins.is_empty() {
+        return (pins, Vec::new());
+    }
     for (index, workspace) in snapshot.workspaces.iter().enumerate() {
+        if let Some(pin) = pins.get_mut(workspace.workspace_id.as_str()) {
+            *pin = Some(index);
+        }
+    }
+    let entries = pinned_ids
+        .iter()
+        .filter_map(|id| {
+            Some(WorkspaceEntry {
+                index: pins.get_mut(id.as_str())?.take()?,
+                indented: false,
+                last_child: false,
+                pinned: true,
+            })
+        })
+        .collect();
+    (pins, entries)
+}
+
+pub(in crate::client::shell) fn compact_workspace_entries<'a>(
+    snapshot: &'a ClientShellSnapshot,
+    pinned_ids: &'a [String],
+) -> impl Iterator<Item = WorkspaceEntry> + 'a {
+    let (pins, entries) = project_workspace_pins(snapshot, pinned_ids);
+    entries
+        .into_iter()
+        .chain(
+            snapshot
+                .workspaces
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, workspace)| {
+                    (!pins.contains_key(workspace.workspace_id.as_str())).then_some(
+                        WorkspaceEntry {
+                            index,
+                            indented: false,
+                            last_child: false,
+                            pinned: false,
+                        },
+                    )
+                }),
+        )
+}
+
+pub(in crate::client::shell) fn workspace_entries_with_pins(
+    snapshot: &ClientShellSnapshot,
+    collapsed_groups: &HashSet<String>,
+    pinned_ids: &[String],
+) -> Vec<WorkspaceEntry> {
+    let (pins, mut entries) = project_workspace_pins(snapshot, pinned_ids);
+    let unpinned = || {
+        snapshot
+            .workspaces
+            .iter()
+            .enumerate()
+            .filter(|(_, workspace)| !pins.contains_key(workspace.workspace_id.as_str()))
+    };
+    let mut members = HashMap::<&str, Vec<usize>>::new();
+    for (index, workspace) in unpinned() {
         if let Some(worktree) = &workspace.worktree {
             members.entry(&worktree.key).or_default().push(index);
         }
@@ -455,8 +540,7 @@ pub(crate) fn workspace_entries(
         .map(|(key, _)| *key)
         .collect::<HashSet<_>>();
     let mut emitted = HashSet::<&str>::new();
-    let mut entries = Vec::new();
-    for (index, workspace) in snapshot.workspaces.iter().enumerate() {
+    for (index, workspace) in unpinned() {
         let Some(worktree) = workspace
             .worktree
             .as_ref()
@@ -466,6 +550,7 @@ pub(crate) fn workspace_entries(
                 index,
                 indented: false,
                 last_child: false,
+                pinned: false,
             });
             continue;
         };
@@ -485,6 +570,7 @@ pub(crate) fn workspace_entries(
                 index: parent,
                 indented: false,
                 last_child: false,
+                pinned: false,
             });
         }
         if collapsed_groups.contains(&worktree.key) {
@@ -500,11 +586,12 @@ pub(crate) fn workspace_entries(
                     index: active,
                     indented: true,
                     last_child: true,
+                    pinned: false,
                 });
             }
             continue;
         }
-        let children = group_members
+        let mut children = group_members
             .iter()
             .copied()
             .filter(|member| {
@@ -513,19 +600,24 @@ pub(crate) fn workspace_entries(
                     .as_ref()
                     .is_some_and(|worktree| worktree.is_linked_worktree)
             })
-            .collect::<Vec<_>>();
-        for (child_index, child) in children.iter().enumerate() {
+            .peekable();
+        while let Some(child) = children.next() {
             entries.push(WorkspaceEntry {
-                index: *child,
+                index: child,
                 indented: true,
-                last_child: child_index + 1 == children.len(),
+                last_child: children.peek().is_none(),
+                pinned: false,
             });
         }
     }
     entries
 }
 
-fn parent_group_key(snapshot: &ClientShellSnapshot, index: usize) -> Option<String> {
+fn parent_group_key<'a>(
+    snapshot: &'a ClientShellSnapshot,
+    index: usize,
+    pinned_ids: &[String],
+) -> Option<&'a str> {
     let workspace = snapshot.workspaces.get(index)?;
     let worktree = workspace.worktree.as_ref()?;
     if worktree.is_linked_worktree {
@@ -537,9 +629,9 @@ fn parent_group_key(snapshot: &ClientShellSnapshot, index: usize) -> Option<Stri
         .any(|candidate| {
             candidate.worktree.as_ref().is_some_and(|candidate| {
                 candidate.key == worktree.key && candidate.is_linked_worktree
-            })
+            }) && !pinned_ids.contains(&candidate.workspace_id)
         })
-        .then(|| worktree.key.clone())
+        .then_some(worktree.key.as_str())
 }
 
 pub(in crate::client::shell) fn workspace_close_is_group(
@@ -572,41 +664,61 @@ pub(in crate::client::shell) fn workspace_close_is_group(
     has_child
 }
 
-pub(in crate::client::shell) fn render_parent_group_toggle(
+pub(in crate::client::shell) fn render_workspace_decoration(
     buffer: &mut Buffer,
     workspace_rect: Rect,
     snapshot: &ClientShellSnapshot,
-    workspace_index: usize,
+    entry: &WorkspaceEntry,
     collapsed_groups: &HashSet<String>,
+    pinned_ids: &[String],
     palette: &Palette,
 ) -> Option<(Rect, String)> {
-    let key = parent_group_key(snapshot, workspace_index)?;
+    if workspace_rect.is_empty() {
+        return None;
+    }
     let toggle = Rect::new(
         workspace_rect.right().saturating_sub(1),
         workspace_rect.y,
         1,
         1,
     );
+    if entry.pinned {
+        put_text(
+            buffer,
+            toggle.x,
+            toggle.y,
+            toggle.width,
+            "↑",
+            Style::default().fg(palette.accent),
+        );
+        return None;
+    }
+    let key = parent_group_key(snapshot, entry.index, pinned_ids)?;
     put_text(
         buffer,
         toggle.x,
         toggle.y,
         toggle.width,
-        if collapsed_groups.contains(&key) {
+        if collapsed_groups.contains(key) {
             "▸"
         } else {
             "▾"
         },
         Style::default().fg(palette.accent),
     );
-    Some((toggle, key))
+    Some((toggle, key.to_owned()))
 }
 
 pub(in crate::client::shell) fn displayed_workspace_status(
     snapshot: &ClientShellSnapshot,
     workspace: &ClientShellWorkspace,
+    entry: &WorkspaceEntry,
     collapsed_groups: &HashSet<String>,
+    pinned_ids: &[String],
 ) -> crate::api::schema::AgentStatus {
+    if entry.pinned {
+        return workspace.agent_status;
+    }
     let Some(worktree) = workspace
         .worktree
         .as_ref()
@@ -625,7 +737,7 @@ pub(in crate::client::shell) fn displayed_workspace_status(
                 member.key == worktree.key
                     && (member.is_linked_worktree
                         || candidate.workspace_id == workspace.workspace_id)
-            })
+            }) && !pinned_ids.contains(&candidate.workspace_id)
         })
         .map(|candidate| candidate.agent_status)
         .max_by_key(|status| status_priority(*status))
@@ -759,5 +871,130 @@ pub(in crate::client::shell) fn render_workspace_rows(
                 buffer[(x, y)].set_bg(background);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::ClientShellWorktree;
+
+    fn pin_projection_snapshot() -> ClientShellSnapshot {
+        let mut snapshot = crate::client::shell::tests::snapshot();
+        let base = snapshot.workspaces.pop().unwrap();
+        for (id, linked) in [
+            ("child-a", Some(true)),
+            ("standalone", None),
+            ("parent", Some(false)),
+            ("child-b", Some(true)),
+            ("child-c", Some(true)),
+        ] {
+            let mut workspace = base.clone();
+            workspace.workspace_id = id.into();
+            workspace.focused = id == "child-c";
+            workspace.worktree = linked.map(|is_linked_worktree| ClientShellWorktree {
+                key: "repo".into(),
+                label: "repo".into(),
+                is_linked_worktree,
+            });
+            snapshot.workspaces.push(workspace);
+        }
+        snapshot
+    }
+
+    fn pin_projection<'a>(
+        snapshot: &'a ClientShellSnapshot,
+        collapsed: &HashSet<String>,
+        pinned: &[String],
+    ) -> Vec<(&'a str, bool, bool, bool)> {
+        workspace_entries_with_pins(snapshot, collapsed, pinned)
+            .into_iter()
+            .map(|entry| {
+                (
+                    snapshot.workspaces[entry.index].workspace_id.as_str(),
+                    entry.pinned,
+                    entry.indented,
+                    entry.last_child,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn space_pin_projection_keeps_unpinned_children_in_their_group() {
+        let snapshot = pin_projection_snapshot();
+        let pinned = [
+            "child-b".into(),
+            "missing".into(),
+            "standalone".into(),
+            "child-b".into(),
+        ];
+        assert_eq!(
+            pin_projection(&snapshot, &HashSet::new(), &pinned),
+            [
+                ("child-b", true, false, false),
+                ("standalone", true, false, false),
+                ("parent", false, false, false),
+                ("child-a", false, true, false),
+                ("child-c", false, true, true),
+            ]
+        );
+        assert_eq!(
+            pin_projection(&snapshot, &HashSet::from(["repo".into()]), &pinned),
+            [
+                ("child-b", true, false, false),
+                ("standalone", true, false, false),
+                ("parent", false, false, false),
+                ("child-c", false, true, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn space_pin_compact_projection_uses_pin_order_before_raw_order() {
+        let snapshot = pin_projection_snapshot();
+        let pinned = [
+            "child-b".into(),
+            "missing".into(),
+            "parent".into(),
+            "child-b".into(),
+        ];
+        let rows = compact_workspace_entries(&snapshot, &pinned)
+            .map(|entry| {
+                (
+                    snapshot.workspaces[entry.index].workspace_id.as_str(),
+                    entry.pinned,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                ("child-b", true),
+                ("parent", true),
+                ("child-a", false),
+                ("standalone", false),
+                ("child-c", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn space_pin_projection_keeps_orphaned_children_visible() {
+        let snapshot = pin_projection_snapshot();
+        assert_eq!(
+            pin_projection(
+                &snapshot,
+                &HashSet::from(["repo".into()]),
+                &["parent".into(), "child-b".into()],
+            ),
+            [
+                ("parent", true, false, false),
+                ("child-b", true, false, false),
+                ("child-a", false, false, false),
+                ("standalone", false, false, false),
+                ("child-c", false, false, false),
+            ]
+        );
     }
 }

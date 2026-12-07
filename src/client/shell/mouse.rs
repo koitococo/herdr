@@ -508,12 +508,21 @@ impl ClientShellState {
         Some(last_index + 1)
     }
 
-    fn workspace_drop_target_at(&self, point: (u16, u16)) -> Option<(Option<String>, u16)> {
+    fn workspace_drop_target_at(
+        &self,
+        point: (u16, u16),
+        source_workspace_id: &str,
+    ) -> Option<(Option<String>, u16)> {
+        let pinned_ids = self.pinned_workspace_ids_for_endpoint(&self.active_endpoint_id);
+        let is_pinned = |id: &str| pinned_ids.iter().any(|pinned| pinned == id);
+        let pinned_source = is_pinned(source_workspace_id);
         if self.hits.workspace_body.height == 0
             || point.1 < self.hits.workspace_body.y.saturating_sub(1)
             || point.1 >= self.hits.new_workspace.y
             || self.hits.workspaces.iter().any(|hit| {
-                hit.endpoint_id != self.active_endpoint_id && super::contains(hit.rect, point)
+                (hit.endpoint_id != self.active_endpoint_id
+                    || is_pinned(&hit.workspace_id) != pinned_source)
+                    && super::contains(hit.rect, point)
             })
         {
             return None;
@@ -524,15 +533,17 @@ impl ClientShellState {
             .workspaces
             .iter()
             .filter(|hit| hit.endpoint_id == self.active_endpoint_id && !hit.indented)
+            .filter(|hit| is_pinned(&hit.workspace_id) == pinned_source)
             .filter(|hit| {
                 hit.group_toggle.as_ref().is_none_or(|(_, key)| {
                     snapshot
                         .workspaces
                         .iter()
                         .find(|workspace| {
-                            workspace.worktree.as_ref().is_some_and(|worktree| {
-                                worktree.key == *key && !worktree.is_linked_worktree
-                            })
+                            !is_pinned(&workspace.workspace_id)
+                                && workspace.worktree.as_ref().is_some_and(|worktree| {
+                                    worktree.key == *key && !worktree.is_linked_worktree
+                                })
                         })
                         .is_some_and(|workspace| workspace.workspace_id == hit.workspace_id)
                 })
@@ -543,20 +554,20 @@ impl ClientShellState {
         let collapsed_groups = self
             .collapsed_groups_for_endpoint(&self.active_endpoint_id)
             .unwrap_or(&empty_collapsed_groups);
-        let entries = render::workspace_entries(snapshot, collapsed_groups);
-        let last_hit = self
-            .hits
-            .workspaces
-            .iter()
-            .rev()
-            .find(|hit| hit.endpoint_id == self.active_endpoint_id)?;
+        let entries = render::workspace_entries_with_pins(snapshot, collapsed_groups, pinned_ids);
+        let last_hit = self.hits.workspaces.iter().rev().find(|hit| {
+            hit.endpoint_id == self.active_endpoint_id
+                && is_pinned(&hit.workspace_id) == pinned_source
+        })?;
         let last_position = entries.iter().position(|entry| {
             snapshot
                 .workspaces
                 .get(entry.index)
                 .is_some_and(|workspace| workspace.workspace_id == last_hit.workspace_id)
         })?;
-        let next = entries.get(last_position + 1);
+        let next = entries
+            .get(last_position + 1)
+            .filter(|entry| entry.pinned == pinned_source);
         if !next.is_some_and(|entry| {
             entry.indented
                 || last_hit.group_toggle.as_ref().is_some_and(|(_, key)| {
@@ -573,7 +584,9 @@ impl ClientShellState {
                     .map(|workspace| workspace.workspace_id.clone())
             });
             let row = last_hit.rect.bottom();
-            if row < self.hits.new_workspace.y {
+            if row < self.hits.new_workspace.y
+                && (!pinned_source || next.is_some() || point.1 <= row)
+            {
                 slots.push((before, row));
             }
         }
@@ -1320,8 +1333,11 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
-                Some(ClientChromeDrag::Workspace { .. }) => {
-                    let target = self.workspace_drop_target_at(point);
+                Some(ClientChromeDrag::Workspace {
+                    source_workspace_id,
+                    ..
+                }) => {
+                    let target = self.workspace_drop_target_at(point, source_workspace_id);
                     if let Some(ClientChromeDrag::Workspace {
                         target: current, ..
                     }) = self.chrome_drag.as_mut()
@@ -1342,7 +1358,9 @@ impl ClientShellState {
                     let source_workspace_id = press.workspace_id.clone();
                     let draggable = self.endpoint_workspace_is_draggable(press);
                     if draggable {
-                        if let Some(target) = self.workspace_drop_target_at(point) {
+                        if let Some(target) =
+                            self.workspace_drop_target_at(point, &source_workspace_id)
+                        {
                             self.chrome_drag = Some(ClientChromeDrag::Workspace {
                                 source_workspace_id,
                                 target: Some(target),
@@ -1414,7 +1432,16 @@ impl ClientShellState {
                         target,
                     } => {
                         if let Some((before_workspace_id, _)) = target {
-                            if let Some(method) = self.workspace_move_method(
+                            let pinned = self
+                                .pinned_workspace_ids_for_endpoint(&self.active_endpoint_id)
+                                .contains(&source_workspace_id);
+                            if pinned {
+                                self.move_workspace_pin(
+                                    &source_workspace_id,
+                                    before_workspace_id.as_deref(),
+                                    outcome,
+                                );
+                            } else if let Some(method) = self.workspace_move_method(
                                 &source_workspace_id,
                                 before_workspace_id.as_deref(),
                             ) {

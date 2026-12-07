@@ -1706,6 +1706,39 @@ fn navigator_render_scale_profile() {
 }
 
 #[test]
+#[ignore = "manual Space sidebar composition scaling profile"]
+fn space_pin_sidebar_render_scale_profile() {
+    for workspaces in [1, 15] {
+        let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+        state.set_snapshot(Box::new(navigator_scale_snapshot(workspaces, 1, 1)));
+        let mut pane_surface = surface();
+        pane_surface.panes[0].pane_id = "pane_0_0_0".into();
+        state.set_pane_surface(pane_surface);
+        for pinned in [false, true] {
+            if pinned {
+                let mut outcome = ClientShellInput::default();
+                for index in (0..workspaces).rev() {
+                    state.toggle_workspace_pin(format!("workspace_{index}"), &mut outcome);
+                }
+            }
+            let mut samples = [0.0; 5];
+            for sample in &mut samples {
+                let start = std::time::Instant::now();
+                for _ in 0..200 {
+                    std::hint::black_box(state.compose(106, 38).expect("Space sidebar frame"));
+                }
+                *sample = start.elapsed().as_secs_f64() * 5000.0;
+            }
+            samples.sort_by(f64::total_cmp);
+            eprintln!(
+                "Space sidebar: {workspaces:2} populated Spaces, pinned={pinned:5}, {:.1} us/frame",
+                samples[2],
+            );
+        }
+    }
+}
+
+#[test]
 fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));

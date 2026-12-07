@@ -36,10 +36,11 @@ pub(super) fn render_collapsed(
                     .selected_workspace_id
                     .filter(|target| target.endpoint_id == endpoint.endpoint_id)
                 {
-                    selected_row = snapshot
-                        .workspaces
-                        .iter()
-                        .position(|workspace| workspace.workspace_id == target.workspace_id)
+                    let pinned_ids = state.pinned_workspace_ids_for_endpoint(&endpoint.endpoint_id);
+                    selected_row = super::sidebar::compact_workspace_entries(snapshot, pinned_ids)
+                        .position(|entry| {
+                            snapshot.workspaces[entry.index].workspace_id == target.workspace_id
+                        })
                         .map(|index| total_rows + index);
                 }
             }
@@ -121,7 +122,9 @@ pub(super) fn render_collapsed(
         let Some(snapshot) = endpoint.snapshot.as_deref() else {
             continue;
         };
-        for workspace in &snapshot.workspaces {
+        let pinned_ids = state.pinned_workspace_ids_for_endpoint(&endpoint.endpoint_id);
+        for entry in super::sidebar::compact_workspace_entries(snapshot, pinned_ids) {
+            let workspace = &snapshot.workspaces[entry.index];
             if skip > 0 {
                 skip -= 1;
                 continue;
@@ -151,7 +154,8 @@ pub(super) fn render_collapsed(
                 );
             }
             let stale = endpoint.status != ClientEndpointStatus::Online;
-            let number = format!(" {}", workspace.number);
+            let prefix = if entry.pinned { "↑" } else { " " };
+            let number = format!("{prefix}{}", workspace.number);
             let number_width = super::render::display_width(&number).min(rect.width);
             let dim = if stale {
                 Modifier::DIM
@@ -265,8 +269,9 @@ pub(super) fn render_expanded(
         if let Some(snapshot) = endpoint.snapshot.as_deref() {
             let collapsed_groups = collapsed_groups_for_endpoint(state, &endpoint.endpoint_id)
                 .unwrap_or(&empty_collapsed_groups);
+            let pinned_ids = state.pinned_workspace_ids_for_endpoint(&endpoint.endpoint_id);
             rows.extend(
-                super::sidebar::workspace_entries(snapshot, collapsed_groups)
+                super::sidebar::workspace_entries_with_pins(snapshot, collapsed_groups, pinned_ids)
                     .into_iter()
                     .map(|entry| Row::Workspace {
                         endpoint: endpoint_index,
@@ -285,6 +290,7 @@ pub(super) fn render_expanded(
                 let endpoint = &state.endpoints[*endpoint];
                 let collapsed_groups = collapsed_groups_for_endpoint(state, &endpoint.endpoint_id)
                     .unwrap_or(&empty_collapsed_groups);
+                let pinned_ids = state.pinned_workspace_ids_for_endpoint(&endpoint.endpoint_id);
                 endpoint
                     .snapshot
                     .as_deref()
@@ -296,7 +302,9 @@ pub(super) fn render_expanded(
                                 super::sidebar::displayed_workspace_status(
                                     snapshot,
                                     workspace,
+                                    entry,
                                     collapsed_groups,
+                                    pinned_ids,
                                 ),
                                 entry.indented,
                                 &config.spaces,
@@ -418,10 +426,13 @@ pub(super) fn render_expanded(
                 };
                 let collapsed_groups = collapsed_groups_for_endpoint(state, &endpoint.endpoint_id)
                     .unwrap_or(&empty_collapsed_groups);
+                let pinned_ids = state.pinned_workspace_ids_for_endpoint(&endpoint.endpoint_id);
                 let status = super::sidebar::displayed_workspace_status(
                     snapshot,
                     workspace,
+                    entry,
                     collapsed_groups,
+                    pinned_ids,
                 );
                 let tokens = super::sidebar::workspace_rows(
                     workspace,
@@ -465,12 +476,13 @@ pub(super) fn render_expanded(
                             .add_modifier(Modifier::DIM),
                     );
                 }
-                let group_toggle = super::sidebar::render_parent_group_toggle(
+                let group_toggle = super::sidebar::render_workspace_decoration(
                     buffer,
                     rect,
                     snapshot,
-                    entry.index,
+                    entry,
                     collapsed_groups,
+                    pinned_ids,
                     palette,
                 );
                 hits.workspaces.push(WorkspaceHit {

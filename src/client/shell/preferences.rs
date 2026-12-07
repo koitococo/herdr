@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -28,6 +29,8 @@ pub(super) struct ClientChromePreferences {
     pub(super) collapsed_groups: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) remote_collapsed_groups: Vec<ClientRemoteCollapsedGroups>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) pinned_workspace_ids: BTreeMap<String, Vec<String>>,
 }
 
 pub(super) fn path_for_local_endpoint(socket_path: &Path) -> PathBuf {
@@ -113,13 +116,14 @@ mod tests {
     }
 
     #[test]
-    fn legacy_preferences_default_remote_collapses() {
+    fn legacy_preferences_default_remote_collapses_and_space_pins() {
         let preferences: ClientChromePreferences =
             serde_json::from_str(r#"{"collapsed_groups":["/repo"]}"#)
                 .expect("legacy client chrome preferences");
 
         assert_eq!(preferences.collapsed_groups, ["/repo"]);
         assert!(preferences.remote_collapsed_groups.is_empty());
+        assert!(preferences.pinned_workspace_ids.is_empty());
     }
 
     #[test]

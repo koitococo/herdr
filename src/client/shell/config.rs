@@ -89,6 +89,12 @@ impl ClientShellState {
                 .then_some(self.config.agent_panel_sort),
             collapsed_groups,
             remote_collapsed_groups,
+            pinned_workspace_ids: self
+                .pinned_workspace_ids
+                .iter()
+                .filter(|(_, pins)| !pins.is_empty())
+                .map(|(endpoint_id, pins)| (endpoint_id.storage_key(), pins.clone()))
+                .collect(),
         };
         if let Err(error) = preferences::store(path, preferences) {
             self.set_endpoint_error(error);

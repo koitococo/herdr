@@ -9,7 +9,10 @@ mod tabs;
 
 pub(super) use super::aggregate_navigation::navigator_rows as client_navigator_rows;
 pub(super) use overlays::{render_client_overlay, render_context_menu, render_global_menu};
-pub(super) use sidebar::{render_collapsed_sidebar, render_sidebar, workspace_entries};
+pub(super) use sidebar::{
+    compact_workspace_entries, render_collapsed_sidebar, render_sidebar,
+    workspace_entries_with_pins,
+};
 pub(super) use tabs::{render_tab_bar, tab_bar_status_width};
 
 pub(in crate::client::shell) fn render_sidebar_background(
@@ -235,6 +238,7 @@ pub(super) struct ShellRenderState<'a> {
     pub(super) collapsed_endpoints: &'a HashSet<ClientEndpointId>,
     pub(super) collapsed_groups: &'a HashSet<String>,
     pub(super) remote_collapsed_groups: &'a HashMap<ClientEndpointId, HashSet<String>>,
+    pub(super) pinned_workspace_ids: &'a HashMap<ClientEndpointId, Vec<String>>,
     pub(super) workspace_scroll: &'a mut usize,
     pub(super) tab_scroll: &'a mut usize,
     pub(super) reveal_focused_workspace: &'a mut bool,
@@ -245,6 +249,17 @@ pub(super) struct ShellRenderState<'a> {
     pub(super) reveal_navigation_workspace: &'a mut bool,
     pub(super) dragged_workspace_id: Option<&'a str>,
     pub(super) workspace_drop_indicator_row: Option<u16>,
+}
+
+impl<'a> ShellRenderState<'a> {
+    pub(super) fn pinned_workspace_ids_for_endpoint(
+        &self,
+        endpoint_id: &ClientEndpointId,
+    ) -> &'a [String] {
+        self.pinned_workspace_ids
+            .get(endpoint_id)
+            .map_or(&[], Vec::as_slice)
+    }
 }
 
 pub(super) fn render_shell(
@@ -293,6 +308,7 @@ pub(super) fn render_shell(
                 state
                     .selected_workspace_id
                     .map(|target| target.workspace_id.as_str()),
+                state.pinned_workspace_ids_for_endpoint(state.active_endpoint_id),
                 &mut hits,
             );
         } else {

@@ -20,9 +20,18 @@ pub(super) fn global_menu_item_has_badge(
             && snapshot.integration_updates_available)
 }
 
-fn workspace_ids_sorted_by_name(snapshot: &ClientShellSnapshot) -> Vec<String> {
+fn workspace_ids_sorted_by_name(
+    snapshot: &ClientShellSnapshot,
+    pinned_ids: &[String],
+) -> Vec<String> {
     let mut blocks = Vec::<Vec<usize>>::new();
-    for entry in super::sidebar::workspace_entries(snapshot, &HashSet::new()) {
+    let expanded = HashSet::new();
+    let entries = if pinned_ids.is_empty() {
+        super::sidebar::workspace_entries(snapshot, &expanded)
+    } else {
+        super::sidebar::workspace_entries_with_pins(snapshot, &expanded, pinned_ids)
+    };
+    for entry in entries.into_iter().filter(|entry| !entry.pinned) {
         if entry.indented {
             if let Some(block) = blocks.last_mut() {
                 block.push(entry.index);
@@ -48,11 +57,21 @@ fn workspace_ids_sorted_by_name(snapshot: &ClientShellSnapshot) -> Vec<String> {
             .label
             .cmp(&snapshot.workspaces[right[0]].label)
     });
-    blocks
+    let mut sorted = blocks
         .into_iter()
         .flatten()
-        .filter_map(|index| snapshot.workspaces.get(index))
-        .map(|workspace| workspace.workspace_id.clone())
+        .map(|index| &snapshot.workspaces[index].workspace_id);
+    snapshot
+        .workspaces
+        .iter()
+        .map(|workspace| {
+            if pinned_ids.contains(&workspace.workspace_id) {
+                &workspace.workspace_id
+            } else {
+                sorted.next().expect("every unpinned workspace is sortable")
+            }
+            .clone()
+        })
         .collect()
 }
 
@@ -154,13 +173,15 @@ impl ClientShellState {
         let Some(snapshot) = self.snapshot.as_deref() else {
             return;
         };
-        let workspace_ids = workspace_ids_sorted_by_name(snapshot);
-        let current_ids = snapshot
+        let workspace_ids = workspace_ids_sorted_by_name(
+            snapshot,
+            self.pinned_workspace_ids_for_endpoint(&self.active_endpoint_id),
+        );
+        if workspace_ids.iter().eq(snapshot
             .workspaces
             .iter()
-            .map(|workspace| workspace.workspace_id.clone())
-            .collect::<Vec<_>>();
-        if workspace_ids == current_ids {
+            .map(|workspace| &workspace.workspace_id))
+        {
             return;
         }
         self.push_endpoint_method(

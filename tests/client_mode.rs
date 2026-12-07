@@ -911,6 +911,143 @@ fn attach_thin_client_with_config(
 }
 
 #[test]
+fn space_pin_order_survives_mouse_drag_name_sort_and_client_restart() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config = base.join("config");
+    let runtime = base.join("runtime");
+    let api = runtime.join("herdr.sock");
+    let socket = runtime.join("herdr-client.sock");
+    let server = spawn_server(&config, &runtime, &api, &socket);
+    wait_for_socket(&api, Duration::from_secs(10));
+    for label in ["Zulu", "Bravo", "Yankee", "Alpha"] {
+        let response = send_json_request(
+            &api,
+            &serde_json::json!({
+                "id": label,
+                "method": "workspace.create",
+                "params": {"cwd": &base, "label": label}
+            })
+            .to_string(),
+        );
+        assert_eq!(response["result"]["type"], "workspace_created");
+    }
+
+    let attach = || {
+        let client = spawn_client_process(&config, &runtime, &api);
+        let master = client._master.as_ref().unwrap();
+        let output = spawn_pty_drain(master.try_clone_reader().unwrap());
+        (master.take_writer().unwrap(), output, client)
+    };
+    let screen = |output: &SharedOutput| {
+        let bytes = output
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .bytes
+            .clone();
+        terminal_screen::text(&bytes, 80, 24)
+    };
+    let wait_for_screen = |output: &SharedOutput, condition: &dyn Fn(&str) -> bool| {
+        assert!(
+            wait_until(Duration::from_secs(5), Duration::from_millis(20), || {
+                condition(&screen(output))
+            }),
+            "unexpected screen:\n{}",
+            screen(output)
+        );
+    };
+    let order_is = |text: &str, expected: &[&str], pinned: usize| {
+        let rows = text
+            .lines()
+            .filter_map(|line| {
+                let sidebar = line.split_once('│')?.0;
+                expected
+                    .iter()
+                    .find(|label| sidebar.contains(**label))
+                    .map(|label| (*label, sidebar.contains('↑')))
+            })
+            .collect::<Vec<_>>();
+        rows.iter().copied().eq(expected
+            .iter()
+            .enumerate()
+            .map(|(i, label)| (*label, i < pinned)))
+    };
+    let locate = |text: &str, label: &str| {
+        text.lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let byte = line.find(label)?;
+                Some((line[..byte].chars().count() + 1, row + 1))
+            })
+            .unwrap_or_else(|| panic!("{label:?} not found on screen:\n{text}"))
+    };
+    let click = |input: &mut dyn Write, button, col, row| {
+        write!(
+            input,
+            "\x1b[<{button};{col};{row}M\x1b[<{button};{col};{row}m"
+        )
+        .unwrap();
+        input.flush().unwrap();
+    };
+    let context_action = |input: &mut dyn Write, output: &SharedOutput, label, action| {
+        let (_, row) = locate(&screen(output), label);
+        click(input, 2, 7, row);
+        wait_for_screen(output, &|text| text.contains(action));
+        let (col, row) = locate(&screen(output), action);
+        click(input, 0, col, row);
+    };
+
+    let (mut input, output, client) = attach();
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Zulu", "Bravo", "Yankee", "Alpha"], 0)
+    });
+    context_action(&mut *input, &output, "Alpha", "Pin Space");
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Alpha", "Zulu", "Bravo", "Yankee"], 1)
+    });
+    context_action(&mut *input, &output, "Bravo", "Pin Space");
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Alpha", "Bravo", "Zulu", "Yankee"], 2)
+    });
+
+    let (_, alpha) = locate(&screen(&output), "Alpha");
+    let (_, bravo) = locate(&screen(&output), "Bravo");
+    let target = alpha - 1;
+    write!(
+        input,
+        "\x1b[<0;7;{bravo}M\x1b[<32;7;{target}M\x1b[<0;7;{target}m"
+    )
+    .unwrap();
+    input.flush().unwrap();
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Bravo", "Alpha", "Zulu", "Yankee"], 2)
+    });
+    let (col, row) = locate(&screen(&output), "menu");
+    click(&mut *input, 0, col, row);
+    let label = "sort spaces by name";
+    wait_for_screen(&output, &|text| text.contains(label));
+    let (col, row) = locate(&screen(&output), label);
+    click(&mut *input, 0, col, row);
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Bravo", "Alpha", "Yankee", "Zulu"], 2)
+    });
+    drop(input);
+    drop(client);
+
+    let (mut input, output, client) = attach();
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Bravo", "Alpha", "Yankee", "Zulu"], 2)
+    });
+    context_action(&mut *input, &output, "Bravo", "Unpin Space");
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Alpha", "Yankee", "Bravo", "Zulu"], 1)
+    });
+    drop(input);
+    drop(client);
+    cleanup_spawned_herdr(server, base);
+}
+
+#[test]
 fn federated_launch_opens_local_directly_while_saved_ssh_is_unavailable() {
     use std::os::unix::fs::PermissionsExt;
 
