@@ -154,18 +154,19 @@ herdr session delete <name> [--json]
 ## 新しいスペースでコマンドを実行する
 
 ```bash
-herdr run [--cwd DIR] [--title TITLE] [--focus] [--wait] -- COMMAND [ARG ...]
-herdr run [--cwd DIR] [--title TITLE] [--focus] [--wait] --shell -- 'SCRIPT'
+herdr run [--cwd DIR] [--title TITLE] [--pin] [--focus] [--wait] -- COMMAND [ARG ...]
+herdr run [--cwd DIR] [--title TITLE] [--pin] [--focus] [--wait] --shell -- 'SCRIPT'
 ```
 
 `herdr run` は、同じ OS ユーザーで起動済みのローカル Herdr サーバー上にスペースを作成し、そこでコマンドを実行します。サーバーは起動せず、`--machine` にも対応しません。作業ディレクトリの既定値は呼び出し元のカレントディレクトリです。相対パスで指定した `--cwd` もそこを基準に解決されます。
 
 `--title` で新しいスペースに名前を付けられます。
+`--pin` で Spaces 一覧の上部に固定できます。`--wait` でコマンドの終了を待っている間も、固定の解除や並べ替えができます。
 
 区切りの `--` は必須です。それ以降はコマンドの引数としてそのまま渡され、Herdr のオプションとして解析されたり、シェルで解釈されたりしません。パイプやリダイレクトなどのシェル構文を使う場合は、`--shell` を指定し、スクリプト全体を引用符で囲んで 1 つの引数として渡してください:
 
 ```bash
-herdr run --title "Watch tests" --cwd ~/project -- npm test --watch
+herdr run --title "Watch tests" --pin --cwd ~/project -- npm test --watch
 herdr run --shell -- 'git status --short | less'
 ```
 

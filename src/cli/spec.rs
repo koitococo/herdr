@@ -209,6 +209,7 @@ pub(super) fn run_command() -> Command {
                 .help("Working directory (defaults to the calling directory)"),
         )
         .arg(option("title", "TITLE").help("Set the new Space's title"))
+        .arg(flag("pin").help("Pin the new Space at the top of the Spaces list"))
         .arg(flag("focus").help("Focus the new Space for the session"))
         .arg(flag("wait").help("Wait for the command and return its exit status"))
         .arg(flag("shell").help("Treat the single argument after -- as a shell script"))

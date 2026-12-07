@@ -1107,7 +1107,7 @@ impl App {
             Method::WorkspaceCreate(params) => {
                 return self.handle_workspace_create(request.id, params);
             }
-            Method::WorkspaceRun(_) => {
+            Method::WorkspaceRun(_) | Method::WorkspaceRunPinned(_) => {
                 return responses::encode_error(
                     request.id,
                     "unsupported",

@@ -14,6 +14,24 @@ pub(super) fn snapshot(
     snapshot_with_completions(app, boot_id, revision, config_diagnostic, location).0
 }
 
+pub(super) fn initial_workspace_pins(
+    app: &app::App,
+) -> Vec<protocol::endpoint::InitialWorkspacePin> {
+    let mut pins = app
+        .state
+        .workspaces
+        .iter()
+        .filter_map(|workspace| {
+            Some(protocol::endpoint::InitialWorkspacePin {
+                workspace_id: workspace.id.clone(),
+                request_id: workspace.initial_pin_request_id?,
+            })
+        })
+        .collect::<Vec<_>>();
+    pins.sort_unstable_by_key(|pin| pin.request_id);
+    pins
+}
+
 pub(super) fn snapshot_with_completions(
     app: &app::App,
     boot_id: &str,

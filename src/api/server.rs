@@ -485,11 +485,16 @@ fn handle_connection_with_stop(
                 wait_for_output(request_id.clone(), params, &mut stream, api_tx, running)?;
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
-        Method::WorkspaceRun(params) if params.wait => {
+        method_body
+            if matches!(
+                &method_body,
+                Method::WorkspaceRun(params) | Method::WorkspaceRunPinned(params) if params.wait
+            ) =>
+        {
             let response = wait_for_workspace_run(
                 Request {
                     id: request_id.clone(),
-                    method: Method::WorkspaceRun(params),
+                    method: method_body,
                 },
                 &mut stream,
                 api_tx,

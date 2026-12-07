@@ -60,6 +60,7 @@ operations::define_operations! {
     SessionSnapshot(EmptyParams) => "session.snapshot", false, false;
     WorkspaceCreate(WorkspaceCreateParams) => "workspace.create", true, true;
     WorkspaceRun(WorkspaceRunParams) => "workspace.run", true, false;
+    WorkspaceRunPinned(WorkspaceRunParams) => "workspace.run_pinned", true, false;
     WorkspaceList(EmptyParams) => "workspace.list", false, false;
     WorkspaceGet(WorkspaceTarget) => "workspace.get", false, false;
     WorkspaceFocus(WorkspaceTarget) => "workspace.focus", true, true;

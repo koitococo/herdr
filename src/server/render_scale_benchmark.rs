@@ -233,9 +233,15 @@ fn profile_snapshot_encoding(
     count: usize,
     client_count: usize,
     hidden_output: bool,
+    pin_requests: bool,
 ) -> (StageStats, StageStats) {
     let mut pipeline = RenderPipeline::new(build(count));
     pipeline.app.state.ensure_test_terminals();
+    if pin_requests {
+        for (index, workspace) in pipeline.app.state.workspaces.iter_mut().enumerate() {
+            workspace.initial_pin_request_id = Some(index as u64);
+        }
+    }
     for terminal in pipeline.app.state.terminals.values_mut() {
         terminal.set_detected_state(
             Some(crate::detect::Agent::Pi),
@@ -270,6 +276,7 @@ fn profile_snapshot_encoding(
             None,
             None,
         );
+        let pins = super::client_shell::initial_workspace_pins(&pipeline.app);
         let construction_elapsed = started.elapsed();
         for client_index in 0..client_count {
             let mut snapshot = template.clone();
@@ -282,8 +289,10 @@ fn profile_snapshot_encoding(
                 bincode::serde::encode_to_vec(companion, bincode::config::standard())
                     .expect("benchmark completion projection should frame"),
             );
-            let message = crate::protocol::endpoint::snapshot_message(&snapshot)
-                .expect("benchmark snapshot should serialize");
+            let message = crate::protocol::endpoint::snapshot_message_with_initial_workspace_pins(
+                &snapshot, &pins,
+            )
+            .expect("benchmark snapshot should serialize");
             black_box(
                 bincode::serde::encode_to_vec(message, bincode::config::standard())
                     .expect("benchmark snapshot message should frame"),
@@ -308,12 +317,24 @@ fn print_snapshot_encoding_profiles(label: &str, build: fn(usize) -> Vec<Workspa
                     continue;
                 }
                 let (construction, stats) =
-                    profile_snapshot_encoding(build, count, client_count, hidden_output);
+                    profile_snapshot_encoding(build, count, client_count, hidden_output, false);
                 println!(
                     "  {count:>10}  {client_count:>7}  {hidden_output:>13}  {:>15}  {:>9}  {:>6}  {:>6}",
                     construction.median_us, stats.median_us, stats.p95_us, stats.max_us
                 );
             }
+        }
+    }
+}
+
+fn print_initial_pin_encoding_profiles() {
+    for count in [1, 15] {
+        for pin_requests in [false, true] {
+            let (_, stats) = profile_snapshot_encoding(workspaces, count, 1, false, pin_requests);
+            println!(
+                "initial pin snapshot: {count:>2} populated Spaces, requests={pin_requests:5}, median {} us",
+                stats.median_us
+            );
         }
     }
 }
@@ -608,6 +629,7 @@ fn print_surface_reuse_profiles() {
 async fn render_scale_profile() {
     print_profiles("background workspaces (one pane each)", workspaces);
     print_snapshot_encoding_profiles("background workspaces", workspaces);
+    print_initial_pin_encoding_profiles();
     print_profiles("active panes (one workspace)", active_panes);
     print_snapshot_encoding_profiles("active panes", active_panes);
     print_token_rule_profiles();

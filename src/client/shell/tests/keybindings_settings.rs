@@ -249,6 +249,98 @@ fn manual_client_chrome_preferences_and_space_pins_round_trip_per_endpoint() {
 }
 
 #[test]
+fn initial_space_pins_follow_accepted_snapshots_and_survive_unpin_and_reconnect() {
+    use crate::protocol::endpoint::InitialWorkspacePin;
+
+    let path = std::env::temp_dir().join(format!(
+        "herdr-client-initial-space-pin-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let profile =
+        SavedSshEndpoint::new("Build", "dev@build.example", "agents").expect("saved SSH profile");
+    let local = ClientEndpointId::Local;
+    let remote = ClientEndpointId::Ssh(profile.id.clone());
+    let start = || {
+        let config =
+            ClientShellConfig::from_config(&Config::default()).with_preferences_path(path.clone());
+        let mut state = ClientShellState::new(config);
+        state.set_endpoint_catalog(std::slice::from_ref(&profile));
+        state
+    };
+    let mut state = start();
+    let mut snapshot = snapshot();
+    snapshot.revision = 2;
+    snapshot.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        number: 2,
+        focused: false,
+        ..snapshot.workspaces[0].clone()
+    });
+    let pins = vec![
+        InitialWorkspacePin {
+            workspace_id: "ws_2".into(),
+            request_id: 5,
+        },
+        InitialWorkspacePin {
+            workspace_id: "ws_1".into(),
+            request_id: 6,
+        },
+    ];
+
+    state.install_endpoint_snapshot_for_generation(
+        &remote,
+        1,
+        Box::new(snapshot.clone()),
+        pins.clone(),
+        false,
+    );
+    assert_eq!(
+        state.pinned_workspace_ids_for_endpoint(&remote),
+        ["ws_2", "ws_1"]
+    );
+    assert!(state.pinned_workspace_ids_for_endpoint(&local).is_empty());
+
+    state.install_endpoint_snapshot_for_generation(
+        &local,
+        1,
+        Box::new(snapshot.clone()),
+        vec![],
+        true,
+    );
+    let mut stale = snapshot.clone();
+    stale.revision = 1;
+    state.install_endpoint_snapshot_for_generation(&local, 1, Box::new(stale), pins.clone(), true);
+    assert!(state.pinned_workspace_ids_for_endpoint(&local).is_empty());
+    state.install_endpoint_snapshot_for_generation(
+        &local,
+        1,
+        Box::new(snapshot.clone()),
+        pins.clone(),
+        true,
+    );
+    assert_eq!(
+        state.pinned_workspace_ids_for_endpoint(&local),
+        ["ws_2", "ws_1"]
+    );
+    state.toggle_workspace_pin("ws_2".into(), &mut ClientShellInput::default());
+
+    // Leave a formatting difference so an accidental redundant write is observable.
+    let mut persisted = std::fs::read(&path).unwrap();
+    persisted.push(b'\n');
+    std::fs::write(&path, &persisted).unwrap();
+    let mut reloaded = start();
+    reloaded.install_endpoint_snapshot_for_generation(&local, 2, Box::new(snapshot), pins, true);
+    assert_eq!(reloaded.pinned_workspace_ids_for_endpoint(&local), ["ws_1"]);
+    assert_eq!(
+        reloaded.pinned_workspace_ids_for_endpoint(&remote),
+        ["ws_2", "ws_1"]
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), persisted);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn configured_prefix_is_client_owned_and_renders_its_bar() {
     let config = toml::from_str::<Config>(
         r#"

@@ -1,3 +1,7 @@
+use std::collections::BTreeSet;
+
+use crate::protocol::endpoint::InitialWorkspacePin;
+
 use super::*;
 
 pub(super) const MIN_TAB_WIDTH: u16 = 8;
@@ -904,6 +908,8 @@ pub(crate) struct ClientShellState {
     pub(super) collapsed_groups: HashSet<String>,
     pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
     pub(super) pinned_workspace_ids: HashMap<ClientEndpointId, Vec<String>>,
+    pub(super) initial_workspace_pin_receipts:
+        HashMap<ClientEndpointId, BTreeSet<InitialWorkspacePin>>,
     pub(super) workspace_scroll: usize,
     pub(super) agent_scroll: usize,
     pub(super) pending_agent_reveal: Option<(ClientEndpointId, String)>,
@@ -1060,15 +1066,16 @@ impl ClientShellState {
             .pinned_workspace_ids
             .into_iter()
             .filter_map(|(key, pins)| {
-                let endpoint_id = if key == "local" {
-                    ClientEndpointId::Local
-                } else {
-                    let profile_id =
-                        crate::client::endpoint::ProfileId::parse(key.strip_prefix("ssh:")?)
-                            .ok()?;
-                    ClientEndpointId::Ssh(profile_id)
-                };
-                Some((endpoint_id, pins))
+                preferences::endpoint_id_for_storage_key(&key)
+                    .map(|endpoint_id| (endpoint_id, pins))
+            })
+            .collect();
+        let initial_workspace_pin_receipts = preferences
+            .initial_workspace_pin_receipts
+            .into_iter()
+            .filter_map(|(key, receipts)| {
+                preferences::endpoint_id_for_storage_key(&key)
+                    .map(|endpoint_id| (endpoint_id, receipts))
             })
             .collect();
         Self {
@@ -1099,6 +1106,7 @@ impl ClientShellState {
             collapsed_groups: preferences.collapsed_groups.into_iter().collect(),
             remote_collapsed_groups,
             pinned_workspace_ids,
+            initial_workspace_pin_receipts,
             workspace_scroll: 0,
             agent_scroll: 0,
             pending_agent_reveal: None,
@@ -1236,6 +1244,37 @@ impl ClientShellState {
         self.pinned_workspace_ids
             .get(endpoint_id)
             .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn import_initial_workspace_pins(
+        &mut self,
+        endpoint_id: &ClientEndpointId,
+        initial_pins: Vec<InitialWorkspacePin>,
+    ) {
+        if initial_pins.is_empty() {
+            return;
+        }
+        let receipts = self
+            .initial_workspace_pin_receipts
+            .entry(endpoint_id.clone())
+            .or_default();
+        let pins = self
+            .pinned_workspace_ids
+            .entry(endpoint_id.clone())
+            .or_default();
+        let mut changed = false;
+        for pin in initial_pins {
+            if !receipts.contains(&pin) {
+                if !pins.contains(&pin.workspace_id) {
+                    pins.push(pin.workspace_id.clone());
+                }
+                receipts.insert(pin);
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist_chrome_preferences(&mut ClientShellInput::default());
+        }
     }
 
     pub(super) fn toggle_workspace_pin(

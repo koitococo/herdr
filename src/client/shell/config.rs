@@ -95,6 +95,11 @@ impl ClientShellState {
                 .filter(|(_, pins)| !pins.is_empty())
                 .map(|(endpoint_id, pins)| (endpoint_id.storage_key(), pins.clone()))
                 .collect(),
+            initial_workspace_pin_receipts: self
+                .initial_workspace_pin_receipts
+                .iter()
+                .map(|(endpoint_id, receipts)| (endpoint_id.storage_key(), receipts.clone()))
+                .collect(),
         };
         if let Err(error) = preferences::store(path, preferences) {
             self.set_endpoint_error(error);

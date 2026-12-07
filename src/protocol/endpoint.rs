@@ -106,10 +106,41 @@ pub struct EndpointServerWelcome {
     pub error: Option<EndpointHandshakeError>,
 }
 
+/// A one-shot request to add a newly created Space to the client's local pins.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct InitialWorkspacePin {
+    pub workspace_id: String,
+    pub request_id: u64,
+}
+
 pub fn snapshot_message(snapshot: &ClientShellSnapshot) -> serde_json::Result<ServerMessage> {
     Ok(ServerMessage::EndpointControl {
         kind: ENDPOINT_SNAPSHOT_KIND.into(),
         data: serde_json::to_string(snapshot)?,
+    })
+}
+
+pub fn snapshot_message_with_initial_workspace_pins(
+    snapshot: &ClientShellSnapshot,
+    pins: &[InitialWorkspacePin],
+) -> serde_json::Result<ServerMessage> {
+    if pins.is_empty() {
+        return snapshot_message(snapshot);
+    }
+
+    #[derive(Serialize)]
+    struct SnapshotWithPins<'a> {
+        #[serde(flatten)]
+        snapshot: &'a ClientShellSnapshot,
+        initial_workspace_pins: &'a [InitialWorkspacePin],
+    }
+
+    Ok(ServerMessage::EndpointControl {
+        kind: ENDPOINT_SNAPSHOT_KIND.into(),
+        data: serde_json::to_string(&SnapshotWithPins {
+            snapshot,
+            initial_workspace_pins: pins,
+        })?,
     })
 }
 

@@ -1,3 +1,5 @@
+use crate::protocol::{endpoint::InitialWorkspacePin, ClientShellSnapshot};
+
 use super::ClientEndpointId;
 
 pub(crate) struct DecodedAgentViewProjection {
@@ -10,7 +12,10 @@ pub(crate) enum EndpointControlMessage {
     HealthPong,
     AgentViewProjection(DecodedAgentViewProjection),
     AgentCompletions(crate::protocol::endpoint::EndpointAgentCompletions),
-    Snapshot(Box<crate::protocol::ClientShellSnapshot>),
+    Snapshot {
+        snapshot: Box<ClientShellSnapshot>,
+        initial_workspace_pins: Vec<InitialWorkspacePin>,
+    },
     Ignored,
 }
 
@@ -54,9 +59,25 @@ pub(crate) fn decode_endpoint_control(
         ));
     }
     if kind == crate::protocol::endpoint::ENDPOINT_SNAPSHOT_KIND {
-        let snapshot = serde_json::from_str(data)
+        let snapshot = serde_json::from_str::<ClientShellSnapshot>(data)
             .map_err(|error| format!("invalid endpoint snapshot: {error}"))?;
-        return Ok(EndpointControlMessage::Snapshot(Box::new(snapshot)));
+        // Flattening on decode would buffer every workspace and pane even without pins.
+        let initial_workspace_pins = if data.contains("\"initial_workspace_pins\"") {
+            #[derive(serde::Deserialize)]
+            struct Pins {
+                #[serde(default)]
+                initial_workspace_pins: Vec<InitialWorkspacePin>,
+            }
+            serde_json::from_str::<Pins>(data)
+                .map(|pins| pins.initial_workspace_pins)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        return Ok(EndpointControlMessage::Snapshot {
+            snapshot: Box::new(snapshot),
+            initial_workspace_pins,
+        });
     }
     if kind.starts_with("shell.snapshot.") {
         return Err(format!(
@@ -81,6 +102,58 @@ mod tests {
             decode_endpoint_control("future.optional", "not json").unwrap(),
             EndpointControlMessage::Ignored
         ));
+    }
+
+    #[test]
+    fn initial_space_pin_snapshot_is_compatible_in_both_directions() {
+        use crate::protocol::{
+            endpoint::{
+                snapshot_message, snapshot_message_with_initial_workspace_pins,
+                ENDPOINT_SNAPSHOT_KIND,
+            },
+            ServerMessage,
+        };
+
+        let fixture = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/endpoint-snapshot-v1.json"
+        ));
+        let EndpointControlMessage::Snapshot {
+            snapshot,
+            initial_workspace_pins,
+        } = decode_endpoint_control(ENDPOINT_SNAPSHOT_KIND, fixture).unwrap()
+        else {
+            panic!("expected the legacy snapshot");
+        };
+        assert!(initial_workspace_pins.is_empty());
+        assert_eq!(
+            snapshot_message_with_initial_workspace_pins(&snapshot, &[]).unwrap(),
+            snapshot_message(&snapshot).unwrap()
+        );
+
+        let pins = [InitialWorkspacePin {
+            workspace_id: snapshot.workspaces[0].workspace_id.clone(),
+            request_id: 42,
+        }];
+        let ServerMessage::EndpointControl { kind, data } =
+            snapshot_message_with_initial_workspace_pins(&snapshot, &pins).unwrap()
+        else {
+            panic!("expected a named endpoint snapshot");
+        };
+        assert_eq!(kind, ENDPOINT_SNAPSHOT_KIND);
+        assert_eq!(
+            serde_json::from_str::<ClientShellSnapshot>(&data).unwrap(),
+            *snapshot
+        );
+        let EndpointControlMessage::Snapshot {
+            snapshot: extended,
+            initial_workspace_pins,
+        } = decode_endpoint_control(&kind, &data).unwrap()
+        else {
+            panic!("expected the extended snapshot");
+        };
+        assert_eq!(extended, snapshot);
+        assert_eq!(initial_workspace_pins, pins);
     }
 
     #[test]

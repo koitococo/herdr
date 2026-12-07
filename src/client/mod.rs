@@ -2210,64 +2210,70 @@ async fn run_client_loop(
                             }
                             continue;
                         }
-                        let snapshot = match endpoint::decode_endpoint_control(&kind, &data) {
-                            Ok(endpoint::EndpointControlMessage::HealthPong) => continue,
-                            Ok(endpoint::EndpointControlMessage::AgentViewProjection(
-                                projection,
-                            )) => {
-                                if let Some(shell) = state.shell.as_mut() {
-                                    shell.set_endpoint_agent_view_projection_for_generation(
-                                        &endpoint_id,
-                                        generation,
-                                        projection,
-                                    );
+                        let (snapshot, initial_workspace_pins) =
+                            match endpoint::decode_endpoint_control(&kind, &data) {
+                                Ok(endpoint::EndpointControlMessage::HealthPong) => continue,
+                                Ok(endpoint::EndpointControlMessage::AgentViewProjection(
+                                    projection,
+                                )) => {
+                                    if let Some(shell) = state.shell.as_mut() {
+                                        shell.set_endpoint_agent_view_projection_for_generation(
+                                            &endpoint_id,
+                                            generation,
+                                            projection,
+                                        );
+                                    }
+                                    continue;
                                 }
-                                continue;
-                            }
-                            Ok(endpoint::EndpointControlMessage::AgentCompletions(projection)) => {
-                                if let Some(shell) = state.shell.as_mut() {
-                                    shell.set_endpoint_agent_completions(
-                                        &endpoint_id,
-                                        generation,
-                                        projection,
-                                    );
+                                Ok(endpoint::EndpointControlMessage::AgentCompletions(
+                                    projection,
+                                )) => {
+                                    if let Some(shell) = state.shell.as_mut() {
+                                        shell.set_endpoint_agent_completions(
+                                            &endpoint_id,
+                                            generation,
+                                            projection,
+                                        );
+                                    }
+                                    continue;
                                 }
-                                continue;
-                            }
-                            Ok(endpoint::EndpointControlMessage::Ignored) => {
-                                debug!(%kind, "ignoring unknown endpoint control message");
-                                continue;
-                            }
-                            Ok(endpoint::EndpointControlMessage::Snapshot(snapshot)) => snapshot,
-                            Err(message)
-                                if federated
-                                    || !endpoint::protocol_failure_is_fatal(&endpoint_id) =>
-                            {
-                                if handle_endpoint_attention(
-                                    &mut state,
-                                    &mut write_stream,
-                                    &mut endpoint_commands,
-                                    &mut supervisors,
-                                    &mut pending_activation,
-                                    &endpoint_id,
-                                    generation,
-                                    now,
-                                    message,
-                                ) {
-                                    clear_endpoint_host_effects(
+                                Ok(endpoint::EndpointControlMessage::Ignored) => {
+                                    debug!(%kind, "ignoring unknown endpoint control message");
+                                    continue;
+                                }
+                                Ok(endpoint::EndpointControlMessage::Snapshot {
+                                    snapshot,
+                                    initial_workspace_pins,
+                                }) => (snapshot, initial_workspace_pins),
+                                Err(message)
+                                    if federated
+                                        || !endpoint::protocol_failure_is_fatal(&endpoint_id) =>
+                                {
+                                    if handle_endpoint_attention(
                                         &mut state,
-                                        &host_mouse_capture_active,
-                                        &host_sgr_pixels_active,
-                                    );
+                                        &mut write_stream,
+                                        &mut endpoint_commands,
+                                        &mut supervisors,
+                                        &mut pending_activation,
+                                        &endpoint_id,
+                                        generation,
+                                        now,
+                                        message,
+                                    ) {
+                                        clear_endpoint_host_effects(
+                                            &mut state,
+                                            &host_mouse_capture_active,
+                                            &host_sgr_pixels_active,
+                                        );
+                                    }
+                                    continue;
                                 }
-                                continue;
-                            }
-                            Err(message) => {
-                                return Err(ClientError::Protocol(protocol::FramingError::Io(
-                                    io::Error::new(io::ErrorKind::InvalidData, message),
-                                )));
-                            }
-                        };
+                                Err(message) => {
+                                    return Err(ClientError::Protocol(protocol::FramingError::Io(
+                                        io::Error::new(io::ErrorKind::InvalidData, message),
+                                    )));
+                                }
+                            };
                         let projection_pending = activation_message;
                         let activation_progress = activation_message
                             .then(|| {
@@ -2280,6 +2286,7 @@ async fn run_client_loop(
                             &mut state,
                             &endpoint_id,
                             snapshot,
+                            initial_workspace_pins,
                             projection_pending,
                             &mut write_stream,
                             &mut prefix_input_source,

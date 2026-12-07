@@ -694,7 +694,7 @@ fn main() -> io::Result<()> {
         println!("       herdr config <subcommand> ...");
         println!("       herdr channel <subcommand> ...");
         println!(
-            "       herdr run [--wait] [--focus] [--shell] [--cwd DIR] [--title TITLE] -- <command> ..."
+            "       herdr run [--wait] [--focus] [--pin] [--shell] [--cwd DIR] [--title TITLE] -- <command> ..."
         );
         println!("       herdr workspace <subcommand> ...");
         println!("       herdr worktree <subcommand> ...");

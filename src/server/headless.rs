@@ -1998,7 +1998,10 @@ impl HeadlessServer {
                     None => None,
                 };
                 let snapshot_message =
-                    match crate::protocol::endpoint::snapshot_message(&seed_snapshot) {
+                    match crate::protocol::endpoint::snapshot_message_with_initial_workspace_pins(
+                        &seed_snapshot,
+                        &crate::server::client_shell::initial_workspace_pins(&self.app),
+                    ) {
                         Ok(message) => message,
                         Err(err) => {
                             warn!(client_id, err = %err, "failed to encode endpoint snapshot");
@@ -3023,10 +3026,16 @@ impl HeadlessServer {
             return changed;
         }
 
-        if let api::schema::Method::WorkspaceRun(params) = msg.request.method {
+        let pin = matches!(
+            &msg.request.method,
+            api::schema::Method::WorkspaceRunPinned(_)
+        );
+        if let api::schema::Method::WorkspaceRun(params)
+        | api::schema::Method::WorkspaceRunPinned(params) = msg.request.method
+        {
             self.sync_foreground_client_state();
             self.app
-                .handle_workspace_run(msg.request.id, params, msg.respond_to);
+                .handle_workspace_run(msg.request.id, params, pin, msg.respond_to);
             return changed;
         }
 

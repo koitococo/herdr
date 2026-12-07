@@ -94,6 +94,7 @@ impl App {
         &mut self,
         id: String,
         params: WorkspaceRunParams,
+        pin: bool,
         respond_to: std::sync::mpsc::Sender<String>,
     ) {
         let cwd = PathBuf::from(params.cwd);
@@ -140,6 +141,14 @@ impl App {
                 return;
             }
         };
+        if pin {
+            self.state.workspaces[idx].initial_pin_request_id = Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos() as u64,
+            );
+        }
         if let Some(label) = params.label {
             let workspace = &mut self.state.workspaces[idx];
             workspace.set_custom_name(label);

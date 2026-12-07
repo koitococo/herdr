@@ -29,6 +29,7 @@ fn workspace_run_launches_literal_argv_in_a_background_workspace() {
             "--session",
             "--no-create",
             "--title",
+            "--pin",
         ],
         &base,
     );
@@ -39,7 +40,7 @@ fn workspace_run_launches_literal_argv_in_a_background_workspace() {
     assert_eq!(created["result"]["workspace"]["focused"], false);
     assert_eq!(created["result"]["workspace"]["label"], "监视 tests");
     let expected = format!(
-        "{}\nliteral ; $HOME *.txt\n\n--help\n--session\n--no-create\n--title\n",
+        "{}\nliteral ; $HOME *.txt\n\n--help\n--session\n--no-create\n--title\n--pin\n",
         cwd.canonicalize().unwrap().display()
     );
     assert!(wait_until(
@@ -180,4 +181,37 @@ fn workspace_run_rejects_invalid_invocations_before_connecting() {
             String::from_utf8_lossy(&result.stderr)
         );
     }
+}
+
+#[test]
+fn workspace_run_pin_does_not_fall_back_to_an_unpinned_launch() {
+    let base = unique_test_dir();
+    fs::create_dir_all(&base).unwrap();
+    let socket = base.join("herdr.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let cli = std::thread::spawn(move || run_cli(&socket, &["run", "--pin", "--", "/bin/sh"]));
+    let (mut stream, line) = accept_fake_cli_operation(&listener);
+    listener.set_nonblocking(true).unwrap();
+    let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(request["method"], "workspace.run_pinned");
+    let rejection = serde_json::json!({
+        "id": request["id"],
+        "error": {"code": "invalid_request", "message": "unknown variant `workspace.run_pinned`"}
+    });
+    writeln!(stream, "{rejection}").unwrap();
+    drop(stream);
+    assert!(wait_until(
+        Duration::from_secs(3),
+        Duration::from_millis(20),
+        || {
+            assert!(listener
+                .accept()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock));
+            cli.is_finished()
+        }
+    ));
+    let output = cli.join().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid_request"));
+    cleanup_test_base(&base);
 }

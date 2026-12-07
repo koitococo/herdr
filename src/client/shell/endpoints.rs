@@ -509,6 +509,7 @@ impl ClientShellState {
         self.cache_endpoint_snapshot_with_surface(endpoint_id, None, snapshot, true);
     }
 
+    #[cfg(test)]
     pub(crate) fn cache_endpoint_snapshot_for_generation(
         &mut self,
         endpoint_id: &ClientEndpointId,
@@ -520,13 +521,20 @@ impl ClientShellState {
 
     /// Metadata delivered while an endpoint surface is inactive must never advance this
     /// aggregate client's viewed watermark, even if the frozen source frame still exists.
+    #[cfg(test)]
     pub(crate) fn cache_endpoint_snapshot_inactive_for_generation(
         &mut self,
         endpoint_id: &ClientEndpointId,
         generation: u64,
         snapshot: Box<ClientShellSnapshot>,
     ) {
-        self.cache_endpoint_snapshot_with_surface(endpoint_id, Some(generation), snapshot, false);
+        self.install_endpoint_snapshot_for_generation(
+            endpoint_id,
+            generation,
+            snapshot,
+            Vec::new(),
+            false,
+        );
     }
 
     fn cache_endpoint_snapshot_with_surface(
@@ -535,7 +543,7 @@ impl ClientShellState {
         generation: Option<u64>,
         mut snapshot: Box<ClientShellSnapshot>,
         acknowledge_surface: bool,
-    ) {
+    ) -> bool {
         snapshot
             .commands
             .retain(|command| command.action != crate::protocol::ClientShellCommandAction::Unknown);
@@ -544,7 +552,7 @@ impl ClientShellState {
             .iter()
             .position(|endpoint| &endpoint.endpoint_id == endpoint_id)
         else {
-            return;
+            return false;
         };
         if self.endpoints[index].snapshot_generation == generation
             && self.endpoints[index]
@@ -554,7 +562,7 @@ impl ClientShellState {
                     previous.boot_id == snapshot.boot_id && previous.revision > snapshot.revision
                 })
         {
-            return;
+            return false;
         }
         let boot_changed = self.endpoints[index]
             .snapshot
@@ -640,6 +648,7 @@ impl ClientShellState {
                 endpoint.agent_view_projection = None;
             }
         }
+        true
     }
 
     pub(crate) fn acknowledge_active_surface_agents(&mut self, surface: &PaneSurfaceFrame) -> bool {
@@ -675,14 +684,41 @@ impl ClientShellState {
         self.apply_cached_endpoint_snapshot(endpoint_id);
     }
 
+    #[cfg(test)]
     pub(crate) fn set_endpoint_snapshot_for_generation(
         &mut self,
         endpoint_id: &ClientEndpointId,
         generation: u64,
         snapshot: Box<ClientShellSnapshot>,
     ) {
-        self.cache_endpoint_snapshot_for_generation(endpoint_id, generation, snapshot);
-        self.apply_cached_endpoint_snapshot(endpoint_id);
+        self.install_endpoint_snapshot_for_generation(
+            endpoint_id,
+            generation,
+            snapshot,
+            Vec::new(),
+            true,
+        );
+    }
+
+    pub(crate) fn install_endpoint_snapshot_for_generation(
+        &mut self,
+        endpoint_id: &ClientEndpointId,
+        generation: u64,
+        snapshot: Box<ClientShellSnapshot>,
+        initial_workspace_pins: Vec<crate::protocol::endpoint::InitialWorkspacePin>,
+        project_snapshot: bool,
+    ) {
+        if self.cache_endpoint_snapshot_with_surface(
+            endpoint_id,
+            Some(generation),
+            snapshot,
+            project_snapshot,
+        ) {
+            self.import_initial_workspace_pins(endpoint_id, initial_workspace_pins);
+        }
+        if project_snapshot {
+            self.apply_cached_endpoint_snapshot(endpoint_id);
+        }
     }
 
     fn apply_cached_endpoint_snapshot(&mut self, endpoint_id: &ClientEndpointId) {

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -7,6 +7,11 @@ use std::{
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
 use serde::{Deserialize, Serialize};
+
+use crate::{
+    client::endpoint::{ClientEndpointId, ProfileId},
+    protocol::endpoint::InitialWorkspacePin,
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct ClientRemoteCollapsedGroups {
@@ -31,6 +36,18 @@ pub(super) struct ClientChromePreferences {
     pub(super) remote_collapsed_groups: Vec<ClientRemoteCollapsedGroups>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) pinned_workspace_ids: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) initial_workspace_pin_receipts: BTreeMap<String, BTreeSet<InitialWorkspacePin>>,
+}
+
+pub(super) fn endpoint_id_for_storage_key(key: &str) -> Option<ClientEndpointId> {
+    if key == "local" {
+        Some(ClientEndpointId::Local)
+    } else {
+        ProfileId::parse(key.strip_prefix("ssh:")?)
+            .ok()
+            .map(ClientEndpointId::Ssh)
+    }
 }
 
 pub(super) fn path_for_local_endpoint(socket_path: &Path) -> PathBuf {
@@ -124,6 +141,7 @@ mod tests {
         assert_eq!(preferences.collapsed_groups, ["/repo"]);
         assert!(preferences.remote_collapsed_groups.is_empty());
         assert!(preferences.pinned_workspace_ids.is_empty());
+        assert!(preferences.initial_workspace_pin_receipts.is_empty());
     }
 
     #[test]

@@ -158,6 +158,7 @@ mod tests {
             "command.invoke",
             "workspace.create",
             "workspace.run",
+            "workspace.run_pinned",
             "workspace.focus",
             "workspace.rename",
             "workspace.move",

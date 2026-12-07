@@ -154,18 +154,19 @@ herdr session delete <name> [--json]
 ## 在新空间中运行命令
 
 ```bash
-herdr run [--cwd DIR] [--title TITLE] [--focus] [--wait] -- COMMAND [ARG ...]
-herdr run [--cwd DIR] [--title TITLE] [--focus] [--wait] --shell -- 'SCRIPT'
+herdr run [--cwd DIR] [--title TITLE] [--pin] [--focus] [--wait] -- COMMAND [ARG ...]
+herdr run [--cwd DIR] [--title TITLE] [--pin] [--focus] [--wait] --shell -- 'SCRIPT'
 ```
 
 `herdr run` 在同一操作系统用户已启动的本地 Herdr 服务器上创建空间并运行命令。它不会启动服务器,也不支持 `--machine`。工作目录默认为调用方的当前目录;相对 `--cwd` 路径也以该目录为基准解析。
 
 使用 `--title` 为新空间指定标题。
+使用 `--pin` 将新空间置顶。即使 `--wait` 仍在等待命令退出，也可以手动取消置顶或调整顺序。
 
 必须写出分隔符 `--`。其后的内容按原样作为命令参数传递,不会被解析为 Herdr 选项,也不会由 shell 解释。如需管道、重定向等 shell 语法,请使用 `--shell`,并将整个脚本用引号括起来作为唯一参数:
 
 ```bash
-herdr run --title "Watch tests" --cwd ~/project -- npm test --watch
+herdr run --title "Watch tests" --pin --cwd ~/project -- npm test --watch
 herdr run --shell -- 'git status --short | less'
 ```
 

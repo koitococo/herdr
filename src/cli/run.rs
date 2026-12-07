@@ -40,15 +40,20 @@ pub(super) fn run(args: &[String]) -> io::Result<i32> {
         }
     };
     let wait = matches.get_flag("wait");
+    let params = WorkspaceRunParams {
+        cwd,
+        label: matches.remove_one::<String>("title"),
+        focus: matches.get_flag("focus"),
+        wait,
+        command,
+    };
     let response = super::send_request(&Request {
         id: "cli:run".into(),
-        method: Method::WorkspaceRun(WorkspaceRunParams {
-            cwd,
-            label: matches.remove_one::<String>("title"),
-            focus: matches.get_flag("focus"),
-            wait,
-            command,
-        }),
+        method: if matches.get_flag("pin") {
+            Method::WorkspaceRunPinned(params)
+        } else {
+            Method::WorkspaceRun(params)
+        },
     })?;
     if !wait || response.get("error").is_some() {
         return super::print_response(&response);

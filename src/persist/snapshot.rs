@@ -52,6 +52,8 @@ pub struct TabHistorySnapshot {
 pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_pin_request_id: Option<u64>,
     #[serde(default)]
     pub custom_name: Option<String>,
     pub identity_cwd: PathBuf,
@@ -169,6 +171,7 @@ impl From<LegacyWorkspaceSnapshot> for WorkspaceSnapshot {
             custom_name: snap.custom_name,
             identity_cwd,
             worktree_space: None,
+            initial_pin_request_id: None,
             public_pane_numbers: HashMap::new(),
             next_public_pane_number: 0,
             public_tab_numbers: Vec::new(),
@@ -307,6 +310,7 @@ fn capture_workspace(
         custom_name: ws.custom_name.clone(),
         identity_cwd,
         worktree_space: ws.worktree_space.clone(),
+        initial_pin_request_id: ws.initial_pin_request_id,
         public_pane_numbers: ws
             .public_pane_numbers
             .iter()
@@ -595,6 +599,19 @@ mod tests {
     }
 
     #[test]
+    fn initial_workspace_pin_request_survives_snapshot_capture() {
+        let mut state = state_with_workspaces(&["pinned", "ordinary"]);
+        state.workspaces[0].initial_pin_request_id = Some(123);
+
+        let snapshot = capture_from_state(&state);
+        let json = serde_json::to_string(&snapshot).unwrap();
+        let restored = parse_snapshot(&json).unwrap();
+
+        assert_eq!(restored.workspaces[0].initial_pin_request_id, Some(123));
+        assert_eq!(restored.workspaces[1].initial_pin_request_id, None);
+    }
+
+    #[test]
     fn managed_agent_snapshot_omits_pending_and_persists_active_ownership() {
         let mut state = state_with_workspaces(&["managed-snapshot"]);
         let root = state.workspaces[0].tabs[0].root_pane;
@@ -728,6 +745,7 @@ mod tests {
                 custom_name: Some("pi-mono".to_string()),
                 identity_cwd: PathBuf::from("/home/can/Projects/herdr"),
                 worktree_space: None,
+                initial_pin_request_id: Some(123),
                 public_pane_numbers: HashMap::from([(0, 1), (1, 2)]),
                 next_public_pane_number: 3,
                 public_tab_numbers: vec![1],
@@ -760,6 +778,7 @@ mod tests {
 
         assert_eq!(restored.workspaces.len(), 1);
         assert_eq!(restored.workspaces[0].id.as_deref(), Some("wproj"));
+        assert_eq!(restored.workspaces[0].initial_pin_request_id, Some(123));
         assert_eq!(
             restored.workspaces[0].custom_name.as_deref(),
             Some("pi-mono")
@@ -789,6 +808,7 @@ mod tests {
         assert_eq!(snap.sidebar_width, None);
         assert_eq!(snap.sidebar_section_split, None);
         assert_eq!(snap.workspaces[0].tabs.len(), 2);
+        assert_eq!(snap.workspaces[0].initial_pin_request_id, None);
         assert_eq!(
             snap.workspaces[1].identity_cwd,
             PathBuf::from("/home/test/projects/project-b")
@@ -1429,6 +1449,7 @@ mod tests {
                 custom_name: Some("fallback test".to_string()),
                 identity_cwd: PathBuf::from("/tmp"),
                 worktree_space: None,
+                initial_pin_request_id: None,
                 public_pane_numbers: HashMap::new(),
                 next_public_pane_number: 0,
                 public_tab_numbers: Vec::new(),

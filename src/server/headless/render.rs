@@ -558,6 +558,7 @@ impl HeadlessServer {
         }
 
         let mut broken_clients: Vec<u64> = Vec::new();
+        let mut initial_workspace_pins = None;
         for (client_id, (cols, rows), cell_size, _is_foreground, mode) in render_targets {
             #[cfg(unix)]
             if matches!(mode, ClientConnectionMode::TerminalObserve { .. })
@@ -685,7 +686,12 @@ impl HeadlessServer {
                         None
                     };
                     let snapshot_message =
-                        match crate::protocol::endpoint::snapshot_message(&candidate) {
+                        match crate::protocol::endpoint::snapshot_message_with_initial_workspace_pins(
+                            &candidate,
+                            initial_workspace_pins.get_or_insert_with(|| {
+                                crate::server::client_shell::initial_workspace_pins(&self.app)
+                            }),
+                        ) {
                             Ok(message) => message,
                             Err(err) => {
                                 warn!(client_id, err = %err, "failed to encode endpoint snapshot");

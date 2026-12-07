@@ -911,7 +911,7 @@ fn attach_thin_client_with_config(
 }
 
 #[test]
-fn space_pin_order_survives_mouse_drag_name_sort_and_client_restart() {
+fn space_pin_order_survives_sort_restart_and_run_pin_wait() {
     let _lock = test_lock();
     let base = unique_test_dir();
     let config = base.join("config");
@@ -1042,6 +1042,84 @@ fn space_pin_order_survives_mouse_drag_name_sort_and_client_restart() {
     wait_for_screen(&output, &|s| {
         order_is(s, &["Alpha", "Yankee", "Bravo", "Zulu"], 1)
     });
+
+    let run = || {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_herdr"));
+        cmd.env("HERDR_SOCKET_PATH", &api)
+            .env_remove("HERDR_SESSION")
+            .env_remove("HERDR_CLIENT_SOCKET_PATH")
+            .current_dir(&base)
+            .args(["run", "--pin"]);
+        cmd
+    };
+    let mut waiter = run()
+        .args([
+            "--title",
+            "WaitBox",
+            "--wait",
+            "--",
+            "/bin/sh",
+            "-c",
+            "read -r line; exit 42",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Alpha", "WaitBox", "Yankee", "Bravo", "Zulu"], 2)
+    });
+    assert!(waiter.try_wait().unwrap().is_none());
+    context_action(&mut *input, &output, "WaitBox", "Unpin Space");
+    wait_for_screen(&output, &|s| {
+        order_is(s, &["Alpha", "Yankee", "Bravo", "Zulu", "WaitBox"], 1)
+    });
+    drop(input);
+    drop(client);
+
+    // A launch with no attached clients still supplies the initial pin on attach.
+    let detached = run()
+        .args(["--title", "NewBox", "--shell", "--", "read -r line"])
+        .output()
+        .unwrap();
+    assert!(detached.status.success(), "{:?}", detached);
+    let (input, output, client) = attach();
+    wait_for_screen(&output, &|s| {
+        order_is(
+            s,
+            &["Alpha", "NewBox", "Yankee", "Bravo", "Zulu", "WaitBox"],
+            2,
+        )
+    });
+    let list = send_json_request(
+        &api,
+        r#"{"id":"list","method":"workspace.list","params":{}}"#,
+    );
+    let wait_workspace = list["result"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|workspace| workspace["label"] == "WaitBox")
+        .unwrap();
+    let panes = send_json_request(
+        &api,
+        &serde_json::json!({
+            "id": "wait-pane",
+            "method": "pane.list",
+            "params": {"workspace_id": wait_workspace["workspace_id"]}
+        })
+        .to_string(),
+    );
+    let pane = panes["result"]["panes"][0]["pane_id"].as_str().unwrap();
+    send_pane_shell_command(&api, pane, "");
+    assert!(wait_until(
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || { waiter.try_wait().unwrap().is_some() }
+    ));
+    let waited = waiter.wait_with_output().unwrap();
+    assert_eq!(waited.status.code(), Some(42), "{:?}", waited);
+    assert!(waited.stdout.is_empty());
     drop(input);
     drop(client);
     cleanup_spawned_herdr(server, base);
