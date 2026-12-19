@@ -419,7 +419,8 @@ fn mobile_items(
 ) -> Vec<MobileItem> {
     let palette = &config.palette;
     let mut items = Vec::new();
-    if endpoints.len() > 1 {
+    let multi_endpoint = endpoints.len() > 1;
+    if multi_endpoint {
         items.push(MobileItem::section("machines", palette));
         for endpoint in endpoints {
             let background = palette.panel_bg;
@@ -505,6 +506,11 @@ fn mobile_items(
             } else {
                 &workspace.label
             };
+            let title = if multi_endpoint {
+                format!("{} · {name}", endpoint.label)
+            } else {
+                name.to_owned()
+            };
             let branch = workspace.branch.as_deref().unwrap_or("shell");
             let detail_prefix = if entry.indented {
                 if entry.last_child {
@@ -552,7 +558,7 @@ fn mobile_items(
                         Span::styled(" ", Style::default().bg(background)),
                         Span::styled(
                             crate::ui::truncate_end(
-                                &format!("{} · {name}", endpoint.label),
+                                &title,
                                 usize::from(content_width.saturating_sub(if entry.indented {
                                     8
                                 } else {

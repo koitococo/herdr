@@ -97,6 +97,8 @@ fn mobile_switcher_can_activate_an_online_saved_machine() {
         .collect::<String>();
     assert!(text.contains("machines"));
     assert!(text.contains("Build"));
+    assert!(text.contains("Local · client-shell"));
+    assert!(text.contains("Build · client-shell"));
     let machine = state
         .hits
         .mobile_targets
@@ -268,7 +270,7 @@ fn mobile_header_and_switcher_render_spaces_only_sections_and_stable_targets() {
     ] {
         assert!(switcher_text.contains(expected), "missing {expected}");
     }
-    for hidden in ["agents", "tabs", "+ new tab", "legacy", "tab 1"] {
+    for hidden in ["agents", "tabs", "+ new tab", "legacy", "tab 1", "Local"] {
         assert!(!switcher_text.contains(hidden), "unexpected {hidden}");
     }
     let workspace_hit = state
@@ -354,6 +356,7 @@ fn mobile_background_workspace_shows_only_space_details() {
         .join("\n");
     assert!(text.contains("background"), "{text}");
     assert!(text.contains("feature"), "{text}");
+    assert!(!text.contains("Local"), "{text}");
     assert!(!text.contains("tab two"), "{text}");
     assert!(!text.contains("2 · logs"), "{text}");
     assert!(!text.contains("7 · logs"), "{text}");
