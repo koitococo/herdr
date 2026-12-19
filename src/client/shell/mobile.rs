@@ -6,7 +6,7 @@ use ratatui::{
     widgets::{Clear, Paragraph, Widget},
 };
 
-use super::render::{display_width, put_segment, put_text};
+use super::render::{display_width, put_text};
 use super::*;
 
 const MOBILE_BUTTON_WIDTH: u16 = 10;
@@ -99,9 +99,7 @@ fn render_header_status(
         );
         return;
     };
-    let tab_status = compact_tab_status(snapshot, workspace);
-    let tab_width = display_width(&tab_status).saturating_add(1).min(area.width);
-    let name_width = area.width.saturating_sub(tab_width);
+    let name_width = area.width;
     put_text(
         buffer,
         area.x,
@@ -126,22 +124,6 @@ fn render_header_status(
             .bg(palette.panel_bg)
             .add_modifier(Modifier::BOLD),
     );
-    put_text(
-        buffer,
-        area.right().saturating_sub(tab_width).saturating_add(1),
-        area.y,
-        tab_width.saturating_sub(1),
-        &tab_status,
-        Style::default().fg(palette.overlay1).bg(palette.panel_bg),
-    );
-    if area.height > 1 {
-        render_agent_summary(
-            buffer,
-            Rect::new(area.x, area.y + 1, area.width, 1),
-            snapshot,
-            config,
-        );
-    }
 }
 
 fn render_header_button(
@@ -209,154 +191,6 @@ fn mobile_endpoint_state(status: ClientEndpointStatus) -> &'static str {
         ClientEndpointStatus::Reconnecting => "reconnecting",
         ClientEndpointStatus::Attention => "attention",
         ClientEndpointStatus::Disabled => "disabled",
-    }
-}
-
-fn compact_tab_status(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> String {
-    let tabs = snapshot
-        .tabs
-        .iter()
-        .filter(|tab| tab.workspace_id == workspace.workspace_id)
-        .collect::<Vec<_>>();
-    let active = tabs
-        .iter()
-        .position(|tab| tab.tab_id == workspace.active_tab_id)
-        .unwrap_or(0);
-    let label = tabs
-        .get(active)
-        .map(|tab| tab.label.as_str())
-        .unwrap_or("1");
-    if tabs.len() <= 1 {
-        format!("tab {label}")
-    } else {
-        format!("tab {label} · {}/{}", active + 1, tabs.len())
-    }
-}
-
-fn render_agent_summary(
-    buffer: &mut Buffer,
-    area: Rect,
-    snapshot: &ClientShellSnapshot,
-    config: &ClientShellConfig,
-) {
-    use crate::api::schema::AgentStatus;
-    let counts = [
-        (AgentStatus::Blocked, "blocked"),
-        (AgentStatus::Done, "done"),
-        (AgentStatus::Working, "working"),
-        (AgentStatus::Idle, "idle"),
-    ]
-    .map(|(status, label)| {
-        (
-            status,
-            label,
-            snapshot
-                .agents
-                .iter()
-                .filter(|agent| agent.agent_status == status)
-                .count(),
-        )
-    });
-    let total = counts.iter().map(|(_, _, count)| count).sum::<usize>();
-    let pending = counts[..3].iter().map(|(_, _, count)| count).sum::<usize>();
-    if total == 0 {
-        put_text(
-            buffer,
-            area.x,
-            area.y,
-            area.width,
-            " no agents",
-            Style::default()
-                .fg(config.palette.overlay1)
-                .bg(config.palette.panel_bg),
-        );
-        return;
-    }
-    if pending == 0 {
-        put_text(
-            buffer,
-            area.x,
-            area.y,
-            area.width,
-            " all idle",
-            Style::default()
-                .fg(config.palette.overlay1)
-                .bg(config.palette.panel_bg),
-        );
-        return;
-    }
-
-    let mut x = area.x.saturating_add(1);
-    let mut shown = 0usize;
-    let mut omitted = false;
-    for (status, label, count) in counts {
-        if count == 0 {
-            continue;
-        }
-        let symbol = match (config.status_indicators, status) {
-            (crate::config::StatusIndicatorStyle::Dots, AgentStatus::Blocked) => Some("◉"),
-            (crate::config::StatusIndicatorStyle::Dots, AgentStatus::Done) => Some("●"),
-            (crate::config::StatusIndicatorStyle::Dots, _) => None,
-            _ => Some(status_icon(status, config.status_indicators)),
-        };
-        let text = symbol.map_or_else(
-            || format!("{count} {label}"),
-            |symbol| format!("{symbol} {count} {label}"),
-        );
-        let separator = if shown == 0 { "" } else { " · " };
-        let needed = display_width(separator).saturating_add(display_width(&text));
-        if area.right().saturating_sub(x) < needed {
-            omitted = true;
-            break;
-        }
-        if !separator.is_empty() {
-            x = put_segment(
-                buffer,
-                x,
-                area.y,
-                area.right(),
-                separator,
-                Style::default()
-                    .fg(config.palette.overlay0)
-                    .bg(config.palette.panel_bg),
-            );
-        }
-        let color = if shown == 0 {
-            match status {
-                AgentStatus::Done => config.palette.blue,
-                _ => status_color(status, &config.palette),
-            }
-        } else {
-            config.palette.overlay1
-        };
-        x = put_segment(
-            buffer,
-            x,
-            area.y,
-            area.right(),
-            &text,
-            Style::default()
-                .fg(color)
-                .bg(config.palette.panel_bg)
-                .add_modifier(if shown == 0 {
-                    Modifier::BOLD
-                } else {
-                    Modifier::empty()
-                }),
-        );
-        shown += 1;
-    }
-    if omitted && area.right().saturating_sub(x) >= 2 {
-        put_text(
-            buffer,
-            x,
-            area.y,
-            2,
-            " …",
-            Style::default()
-                .fg(config.palette.overlay0)
-                .bg(config.palette.panel_bg),
-        );
     }
 }
 
@@ -613,143 +447,6 @@ fn mobile_items(
             });
         }
     }
-    let agents = super::aggregate_navigation::aggregate_agent_rows(
-        endpoints,
-        active_endpoint_id,
-        config.agent_panel_sort,
-    );
-    let agent_view_label = snapshot.agent_view_label.as_deref();
-    if !agents.is_empty() || agent_view_label.is_some() {
-        let title = agent_view_label
-            .map(|label| format!("agents · {label}"))
-            .unwrap_or_else(|| "agents".to_owned());
-        items.push(MobileItem::section(title, palette));
-        if agents.is_empty() {
-            items.push(MobileItem {
-                lines: vec![Line::from(Span::styled(
-                    "  no matching agents",
-                    Style::default()
-                        .fg(palette.overlay0)
-                        .bg(palette.panel_bg)
-                        .add_modifier(Modifier::DIM),
-                ))],
-                background: palette.panel_bg,
-                target: None,
-            });
-        }
-        for row in agents {
-            let endpoint = row.endpoint;
-            let agent = row.agent;
-            let workspace = endpoint
-                .snapshot
-                .workspaces
-                .iter()
-                .find(|workspace| workspace.workspace_id == agent.workspace_id);
-            let tab = endpoint
-                .snapshot
-                .tabs
-                .iter()
-                .find(|tab| tab.tab_id == agent.tab_id);
-            let agent_label = agent
-                .display_agent
-                .as_deref()
-                .or(agent.name.as_deref())
-                .or(agent.agent.as_deref())
-                .unwrap_or("agent");
-            let primary = workspace
-                .map(|workspace| workspace.label.as_str())
-                .unwrap_or(agent_label);
-            let mut detail = Vec::new();
-            let workspace_tab_count = endpoint
-                .snapshot
-                .tabs
-                .iter()
-                .filter(|candidate| candidate.workspace_id == agent.workspace_id)
-                .count();
-            if let Some(tab) = tab.filter(|tab| tab.custom_label || workspace_tab_count > 1) {
-                detail.push(tab.label.clone());
-            }
-            let status_key = status_text(agent.agent_status);
-            detail.push(
-                agent
-                    .state_labels
-                    .iter()
-                    .find(|(key, _)| key == status_key)
-                    .map(|(_, label)| label.clone())
-                    .unwrap_or_else(|| {
-                        if agent.agent_status == crate::api::schema::AgentStatus::Unknown {
-                            "idle".to_owned()
-                        } else {
-                            status_key.to_owned()
-                        }
-                    }),
-            );
-            detail.push(agent_label.to_owned());
-            if endpoint.stale() {
-                detail.push(mobile_endpoint_state(endpoint.status).to_owned());
-            }
-            let background = if endpoint.endpoint_id == active_endpoint_id && agent.focused {
-                palette.surface_dim
-            } else {
-                palette.panel_bg
-            };
-            let foreground = if endpoint.stale() {
-                palette.overlay0
-            } else {
-                palette.text
-            };
-            let dim = if endpoint.stale() {
-                Modifier::DIM
-            } else {
-                Modifier::empty()
-            };
-            items.push(MobileItem {
-                lines: vec![
-                    Line::from(vec![
-                        Span::styled("  ", Style::default().bg(background)),
-                        Span::styled(
-                            status_icon(agent.agent_status, config.status_indicators),
-                            Style::default()
-                                .fg(if endpoint.stale() {
-                                    palette.overlay0
-                                } else {
-                                    status_color(agent.agent_status, palette)
-                                })
-                                .bg(background)
-                                .add_modifier(dim),
-                        ),
-                        Span::styled(" ", Style::default().bg(background)),
-                        Span::styled(
-                            crate::ui::truncate_end(
-                                &format!("{} · {primary}", endpoint.label),
-                                usize::from(content_width.saturating_sub(5)),
-                            ),
-                            Style::default()
-                                .fg(foreground)
-                                .bg(background)
-                                .add_modifier(Modifier::BOLD | dim),
-                        ),
-                    ]),
-                    Line::from(Span::styled(
-                        crate::ui::truncate_end(
-                            &format!("  {}", detail.join(" · ")),
-                            usize::from(content_width),
-                        ),
-                        Style::default()
-                            .fg(palette.overlay0)
-                            .bg(background)
-                            .add_modifier(dim),
-                    )),
-                ],
-                background,
-                target: Some(ClientMobileTarget::Agent {
-                    endpoint_id: endpoint.endpoint_id.clone(),
-                    pane_id: agent.pane_id.clone(),
-                }),
-            });
-        }
-    }
-
     items.push(MobileItem::section("spaces", palette));
     items.push(MobileItem::action(
         "  + new workspace",
@@ -870,10 +567,7 @@ fn mobile_items(
                     ]),
                     Line::from(Span::styled(
                         crate::ui::truncate_end(
-                            &format!(
-                                "{detail_prefix}{branch} · {}{stale_detail}",
-                                compact_tab_status(endpoint.snapshot, workspace)
-                            ),
+                            &format!("{detail_prefix}{branch}{stale_detail}"),
                             usize::from(content_width),
                         ),
                         Style::default()
@@ -886,50 +580,6 @@ fn mobile_items(
                 target: Some(ClientMobileTarget::Workspace {
                     endpoint_id: endpoint.endpoint_id.clone(),
                     workspace_id: workspace.workspace_id.clone(),
-                }),
-            });
-        }
-    }
-
-    if let Some(workspace_id) = snapshot.focused_workspace_id.as_deref() {
-        items.push(MobileItem::section("tabs", palette));
-        items.push(MobileItem::action(
-            "  + new tab",
-            ClientMobileTarget::NewTab,
-            palette,
-        ));
-        for (index, tab) in snapshot
-            .tabs
-            .iter()
-            .filter(|tab| tab.workspace_id == workspace_id)
-            .enumerate()
-        {
-            let background = if tab.focused {
-                palette.surface_dim
-            } else {
-                palette.panel_bg
-            };
-            let label = if tab.custom_label {
-                format!("{} · {}", index + 1, tab.label)
-            } else {
-                format!("tab {}", tab.label)
-            };
-            let label = format!(
-                "  {}",
-                crate::ui::truncate_end(&label, usize::from(content_width.saturating_sub(3)),)
-            );
-            items.push(MobileItem {
-                lines: vec![Line::from(Span::styled(
-                    label,
-                    Style::default()
-                        .fg(palette.text)
-                        .bg(background)
-                        .add_modifier(Modifier::BOLD),
-                ))],
-                background,
-                target: Some(ClientMobileTarget::Tab {
-                    endpoint_id: active_endpoint_id.clone(),
-                    tab_id: tab.tab_id.clone(),
                 }),
             });
         }
@@ -1046,42 +696,6 @@ impl ClientShellState {
                     self.mode = ClientShellMode::Terminal;
                     self.navigate_workspace_id = None;
                 }
-            }
-            Some(ClientMobileTarget::Agent {
-                endpoint_id,
-                pane_id,
-            }) => {
-                if self.focus_or_activate(
-                    endpoint_id,
-                    ClientEndpointFocusTarget::Pane(pane_id),
-                    outcome,
-                ) {
-                    self.mode = ClientShellMode::Terminal;
-                    self.navigate_workspace_id = None;
-                }
-            }
-            Some(ClientMobileTarget::Tab {
-                endpoint_id,
-                tab_id,
-            }) => {
-                let workspace_id = self.endpoint_tab_workspace_id(&endpoint_id, &tab_id);
-                if let Some(workspace_id) = workspace_id {
-                    if self.focus_or_activate(
-                        endpoint_id,
-                        ClientEndpointFocusTarget::Workspace(workspace_id),
-                        outcome,
-                    ) {
-                        self.mode = ClientShellMode::Terminal;
-                        self.navigate_workspace_id = None;
-                    }
-                }
-            }
-            Some(ClientMobileTarget::NewTab) => {
-                self.mobile_switcher_suspended = true;
-                self.record_binding(
-                    crate::input::KeybindMatch::Action(crate::input::KeybindAction::NewTab),
-                    outcome,
-                );
             }
             Some(ClientMobileTarget::Menu(index)) => {
                 let actionable = self.snapshot.as_deref().is_some_and(|snapshot| {

@@ -107,7 +107,7 @@ herdr pane read w1:p2 --source recent --lines 50
 | インテグレーション | `integration.install`、`integration.uninstall` |
 | プラグイン | `plugin.link`、`plugin.list`、`plugin.unlink`、`plugin.enable`、`plugin.disable`、`plugin.action.list`、`plugin.action.invoke`、`plugin.log.list`、`plugin.pane.open`、`plugin.pane.focus`、`plugin.pane.close` |
 
-タブレコード、`tab_id` フィールド、`HERDR_TAB_ID` は引き続きプロトコルとランタイムの一部です。`tab.list` と `tab.get` は、従来の複数タブスナップショットから復元されたものも含め、引き続き使用できます。旧来の複数タブ状態は、全体を必ず1タブにする制約を意味しません。デスクトップ UI では非アクティブな隠れたタブを表示しません。
+タブレコード、`tab_id` フィールド、`HERDR_TAB_ID` は引き続きプロトコルとランタイムの一部です。`tab.list` と `tab.get` は、従来の複数タブスナップショットから復元されたものも含め、引き続き使用できます。旧来の複数タブ状態は、全体を必ず1タブにする制約を意味しません。どちらの UI でも非アクティブな隠れたタブを表示しません。
 
 互換性のため、`tab.create` は指定した `workspace_id` の中にタブを追加するのではなく、最初のタブとルートペインを持つ独立したワークスペース（Space）を作成します。`workspace_id` は元のワークスペースを指定し、`cwd` を指定しても有効な既存ワークスペースでなければなりません。省略時はアクティブなワークスペースを使用し、アクティブなものがない場合は `workspace_not_found` を返します。
 
@@ -313,8 +313,7 @@ worktree コマンドはライフサイクルイベントも発行します。`w
 
 `agent.view.set` は、組み込みの Agents ビューに一つの一時的な宣言型プロジェクションを
 設定します。エージェントの情報や現在の UI コンテキストが変わるたびに再評価されます。
-展開・折りたたみサイドバー、モバイルの Agents リスト、マウスターゲット、番号付き
-フォーカス、前後のエージェントへの移動順を制御します。`agent.list`、通知、検出、
+番号付きフォーカス、前後のエージェントへの移動順を制御します。`agent.list`、通知、検出、
 グローバルな要対応件数は変更しません。
 
 現在表示中の Space にいるエージェント、または別の場所で対応が必要なエージェントを

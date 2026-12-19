@@ -61,11 +61,11 @@ fn mobile_layout_reserves_only_client_header() {
     let config = ClientShellConfig::from_config(&Config::default());
     let state = ClientShellState::new(config);
     let layout = state.layout(44, 20);
-    assert_eq!(layout.mobile_header, Rect::new(0, 0, 44, 2));
-    assert_eq!(layout.pane_surface, Rect::new(0, 2, 44, 18));
+    assert_eq!(layout.mobile_header, Rect::new(0, 0, 44, 1));
+    assert_eq!(layout.pane_surface, Rect::new(0, 1, 44, 19));
     assert_eq!(
         state.surface_size(44, 20),
-        ClientSurfaceSize { cols: 44, rows: 18 }
+        ClientSurfaceSize { cols: 44, rows: 19 }
     );
 }
 
@@ -185,7 +185,7 @@ fn mobile_shell_controls_remain_clickable_when_pane_mouse_capture_is_disabled() 
 }
 
 #[test]
-fn mobile_header_and_switcher_render_released_sections_and_stable_targets() {
+fn mobile_header_and_switcher_render_spaces_only_sections_and_stable_targets() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     let mut projected = snapshot();
     projected.agents.push(ClientShellAgent {
@@ -226,10 +226,10 @@ fn mobile_header_and_switcher_render_released_sections_and_stable_targets() {
         .map(|cell| cell.symbol.as_str())
         .collect::<String>();
     assert!(header_text.contains("client-shell"));
-    assert!(header_text.contains("tab 1"));
-    assert!(header_text.contains("blocked"));
+    assert!(!header_text.contains("tab 1"));
+    assert!(!header_text.contains("blocked"));
     assert!(header_text.contains("switch"));
-    assert_eq!(state.hits.mobile_switch, Rect::new(34, 0, 10, 2));
+    assert_eq!(state.hits.mobile_switch, Rect::new(34, 0, 10, 1));
 
     let click = |rect: Rect| {
         RawInputEvent::Mouse(crossterm::event::MouseEvent {
@@ -260,16 +260,16 @@ fn mobile_header_and_switcher_render_released_sections_and_stable_targets() {
     for expected in [
         "switch",
         "close",
-        "agents",
         "spaces",
         "+ new workspace",
-        "tabs",
-        "+ new tab",
         "menu",
         "settings",
         "detach",
     ] {
         assert!(switcher_text.contains(expected), "missing {expected}");
+    }
+    for hidden in ["agents", "tabs", "+ new tab", "legacy", "tab 1"] {
+        assert!(!switcher_text.contains(hidden), "unexpected {hidden}");
     }
     let workspace_hit = state
         .hits
@@ -295,133 +295,10 @@ fn mobile_header_and_switcher_render_released_sections_and_stable_targets() {
                     if params.workspace_id == "ws_1"
             )
     )));
-
-    state.compose(44, 20).expect("restored mobile header");
-    state.handle_raw_events(vec![click(state.hits.mobile_switch)]);
-    state.compose(44, 20).expect("agent switcher");
-    let agent_hit = state
-        .hits
-        .mobile_targets
-        .iter()
-        .find_map(|(rect, target)| {
-            matches!(
-                target,
-                ClientMobileTarget::Agent { pane_id, .. } if pane_id == "pane_1"
-            )
-            .then_some(*rect)
-        })
-        .expect("agent hit");
-    let focused = state.handle_raw_events(vec![click(agent_hit)]);
-    assert!(focused.actions.iter().any(|action| matches!(
-        action,
-        ClientShellAction::Endpoint { request, .. }
-            if matches!(
-                &request.method,
-                crate::api::schema::Method::PaneFocus(params)
-                    if params.pane_id == "pane_1"
-            )
-    )));
-
-    state.compose(44, 20).expect("restored mobile header");
-    state.handle_raw_events(vec![click(state.hits.mobile_switch)]);
-    state.compose(44, 20).expect("tab switcher");
-    let tab_hit = state
-        .hits
-        .mobile_targets
-        .iter()
-        .find_map(|(rect, target)| {
-            matches!(
-                target,
-                ClientMobileTarget::Tab {
-                    endpoint_id,
-                    tab_id,
-                } if endpoint_id.is_local() && tab_id == "legacy-tab"
-            )
-            .then_some(*rect)
-        })
-        .expect("tab hit");
-    let focused = state.handle_raw_events(vec![click(tab_hit)]);
-    assert!(focused.actions.iter().any(|action| matches!(
-        action,
-        ClientShellAction::Endpoint { request, .. }
-            if matches!(
-                &request.method,
-                crate::api::schema::Method::WorkspaceFocus(params)
-                    if params.workspace_id == "ws_1"
-            )
-    )));
 }
 
 #[test]
-fn mobile_legacy_tab_handoff_targets_its_owner_space() {
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
-    let profile = crate::client::endpoint::SavedSshEndpoint {
-        id: crate::client::endpoint::ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap(),
-        label: "Build".into(),
-        target: "build".into(),
-        session: "agents".into(),
-        enabled: true,
-    };
-    let remote = ClientEndpointId::Ssh(profile.id.clone());
-    state.set_endpoint_catalog(&[profile]);
-    state.set_endpoint_status(&remote, ClientEndpointStatus::Online);
-    state.set_snapshot(Box::new(snapshot()));
-    let mut projected = snapshot();
-    projected.boot_id = "remote-boot".into();
-    let mut owner_space = projected.workspaces[0].clone();
-    owner_space.workspace_id = "ws_2".into();
-    owner_space.number = 2;
-    owner_space.label = "owner space".into();
-    owner_space.active_tab_id = "remembered-tab".into();
-    owner_space.focused = false;
-    projected.workspaces.push(owner_space);
-    let mut remembered_tab = projected.tabs[0].clone();
-    remembered_tab.tab_id = "remembered-tab".into();
-    remembered_tab.workspace_id = "ws_2".into();
-    remembered_tab.number = 1;
-    remembered_tab.focused = false;
-    projected.tabs.push(remembered_tab);
-    let mut legacy_tab = projected.tabs[0].clone();
-    legacy_tab.tab_id = "legacy-tab".into();
-    legacy_tab.workspace_id = "ws_2".into();
-    legacy_tab.number = 2;
-    legacy_tab.label = "legacy".into();
-    legacy_tab.focused = false;
-    projected.tabs.push(legacy_tab);
-    state.set_endpoint_snapshot(&remote, Box::new(projected));
-
-    state.mode = ClientShellMode::Navigate;
-    state.compose(44, 20).expect("mobile handoff switcher");
-    let tab_hit = Rect::new(1, 3, 10, 1);
-    state.hits.mobile_targets.clear();
-    state.hits.mobile_targets.push((
-        tab_hit,
-        ClientMobileTarget::Tab {
-            endpoint_id: remote.clone(),
-            tab_id: "legacy-tab".into(),
-        },
-    ));
-    let click = RawInputEvent::Mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: tab_hit.x,
-        row: tab_hit.y,
-        modifiers: KeyModifiers::empty(),
-    });
-
-    let outcome = state.handle_raw_events(vec![click]);
-
-    assert_eq!(state.mode, ClientShellMode::Terminal);
-    assert!(outcome.actions.iter().any(|action| matches!(
-        action,
-        ClientShellAction::ActivateEndpoint {
-            endpoint_id,
-            target: Some(ClientEndpointFocusTarget::Workspace(workspace_id)),
-        } if endpoint_id == &remote && workspace_id == "ws_2"
-    )));
-}
-
-#[test]
-fn mobile_background_workspace_uses_its_own_active_tab_status() {
+fn mobile_background_workspace_shows_only_space_details() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     let mut projected = snapshot();
     projected.tabs.push(ClientShellTab {
@@ -475,16 +352,17 @@ fn mobile_background_workspace_uses_its_own_active_tab_status() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("feature · tab two · 2/2"), "{text}");
-    assert!(text.contains("2 · logs"), "{text}");
+    assert!(text.contains("background"), "{text}");
+    assert!(text.contains("feature"), "{text}");
+    assert!(!text.contains("tab two"), "{text}");
+    assert!(!text.contains("2 · logs"), "{text}");
     assert!(!text.contains("7 · logs"), "{text}");
 }
 
 #[test]
-fn mobile_switcher_create_and_menu_rows_reuse_client_actions() {
+fn mobile_switcher_workspace_and_menu_rows_reuse_client_actions() {
     let mut config = ClientShellConfig::from_config(&Config::default());
     config.prompt_new_workspace_name = true;
-    config.prompt_new_tab_name = true;
     let mut state = ClientShellState::new(config);
     state.set_snapshot(Box::new(snapshot()));
     state.set_pane_surface(surface());
@@ -496,29 +374,6 @@ fn mobile_switcher_create_and_menu_rows_reuse_client_actions() {
             modifiers: KeyModifiers::empty(),
         })
     };
-
-    state.mode = ClientShellMode::Navigate;
-    state.compose(44, 20).expect("mobile create switcher");
-    let new_tab = state
-        .hits
-        .mobile_targets
-        .iter()
-        .find_map(|(rect, target)| matches!(target, ClientMobileTarget::NewTab).then_some(*rect))
-        .expect("new tab hit");
-    state.handle_raw_events(vec![click(new_tab)]);
-    assert!(matches!(
-        state.overlay,
-        Some(ClientShellOverlay::Rename(ClientRenameOverlay {
-            target: ClientRenameTarget::NewTab { .. },
-            ..
-        }))
-    ));
-    state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
-        KeyCode::Esc,
-        KeyModifiers::empty(),
-    ))]);
-    assert!(state.overlay.is_none());
-    assert_eq!(state.mode, ClientShellMode::Terminal);
 
     state.mode = ClientShellMode::Navigate;
     state.compose(44, 20).expect("mobile workspace switcher");

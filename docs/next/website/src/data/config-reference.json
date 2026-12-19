@@ -1009,13 +1009,13 @@
           "key": "ui.hide_tab_bar_when_single_tab",
           "type": "boolean",
           "default": "false",
-          "description": "Accepted for configuration compatibility; has no effect in the desktop UI because desktop has no tab row."
+          "description": "Accepted for configuration compatibility; has no effect because the UI has no tab row."
         },
         {
           "key": "ui.tab_bar_position",
           "type": "enum",
           "default": "\"top\"",
-          "description": "Accepted for configuration compatibility; has no effect in the desktop UI because desktop has no tab row.",
+          "description": "Accepted for configuration compatibility; has no effect because the UI has no tab row.",
           "values": [
             "top",
             "bottom"
@@ -1025,7 +1025,7 @@
           "key": "ui.tab_bar_right",
           "type": "array",
           "default": "[]",
-          "description": "Accepted for configuration compatibility; has no effect in the desktop UI because desktop has no tab row.",
+          "description": "Accepted for configuration compatibility; has no effect because the UI has no tab row.",
           "values": [
             "zoom",
             "hostname",
@@ -1038,7 +1038,7 @@
           "key": "ui.tab_bar_right_separator",
           "type": "string",
           "default": "\" \"",
-          "description": "Accepted for configuration compatibility; has no effect in the desktop UI because desktop has no tab row."
+          "description": "Accepted for configuration compatibility; has no effect because the UI has no tab row."
         },
         {
           "key": "ui.window_title",
@@ -1050,7 +1050,7 @@
           "key": "ui.agent_panel_sort",
           "type": "enum",
           "default": "\"spaces\"",
-          "description": "Accepted for configuration compatibility; has no effect in the desktop UI because desktop has no Agent panel.",
+          "description": "Accepted for configuration compatibility; has no effect because the UI has no Agent panel.",
           "values": [
             "spaces",
             "priority"
@@ -1070,19 +1070,19 @@
           "key": "ui.sidebar.agents.row_gap",
           "type": "integer",
           "default": "0",
-          "description": "Accepted for configuration compatibility; has no effect in the desktop UI because desktop has no Agent panel."
+          "description": "Accepted for configuration compatibility; has no effect because the UI has no Agent panel."
         },
         {
           "key": "ui.sidebar.agents.rows",
           "type": "list of token rows",
           "default": "[[\"state_icon\", \"machine\", \"workspace\", \"tab\"], [\"agent\"]]",
-          "description": "Accepted for configuration compatibility; has no effect in the desktop UI because desktop has no Agent panel."
+          "description": "Accepted for configuration compatibility; has no effect because the UI has no Agent panel."
         },
         {
           "key": "ui.sidebar.agents.rows_by_agent",
           "type": "table of token rows",
           "default": "{}",
-          "description": "Accepted for configuration compatibility; has no effect in the desktop UI because desktop has no Agent panel."
+          "description": "Accepted for configuration compatibility; has no effect because the UI has no Agent panel."
         },
         {
           "key": "ui.sidebar.spaces.row_gap",

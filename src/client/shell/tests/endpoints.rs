@@ -2332,36 +2332,8 @@ fn navigator_foreign_pane_selection_activates_its_endpoint() {
 }
 
 #[test]
-fn mobile_foreign_agent_and_workspace_targets_activate_their_endpoint() {
-    use crate::api::schema::AgentStatus;
-
+fn mobile_foreign_workspace_targets_activate_their_endpoint() {
     let (mut state, endpoint_id) = state_with_remote();
-    state
-        .endpoints
-        .iter_mut()
-        .find(|endpoint| endpoint.endpoint_id == endpoint_id)
-        .expect("remote endpoint")
-        .snapshot
-        .as_mut()
-        .expect("remote snapshot")
-        .agents = vec![agent("remote agent", AgentStatus::Working, 2)];
-    state.mode = ClientShellMode::Navigate;
-    state.compose(44, 30).expect("mobile switcher");
-    let remote_agent = state
-        .hits
-        .mobile_targets
-        .iter()
-        .find_map(|(rect, target)| {
-            matches!(
-                target,
-                ClientMobileTarget::Agent {
-                    endpoint_id: target_endpoint,
-                    pane_id,
-                } if target_endpoint == &endpoint_id && pane_id == "pane_1"
-            )
-            .then_some(*rect)
-        })
-        .expect("remote agent target");
     let click = |rect: Rect| {
         RawInputEvent::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -2370,15 +2342,6 @@ fn mobile_foreign_agent_and_workspace_targets_activate_their_endpoint() {
             modifiers: KeyModifiers::empty(),
         })
     };
-    let outcome = state.handle_raw_events(vec![click(remote_agent)]);
-    assert!(matches!(
-        outcome.actions.as_slice(),
-        [ClientShellAction::ActivateEndpoint {
-            endpoint_id: activated,
-            target: Some(ClientEndpointFocusTarget::Pane(pane_id)),
-        }] if activated == &endpoint_id && pane_id == "pane_1"
-    ));
-
     state.mode = ClientShellMode::Navigate;
     state.compose(44, 30).expect("mobile switcher");
     let remote_workspace = state

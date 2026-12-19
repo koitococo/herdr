@@ -12,14 +12,14 @@ A workspace is the top-level project container. Use one workspace per repo, task
 ## Tab
 
 A tab remains a runtime and protocol identity for a layout inside a workspace.
-The desktop UI has no tab bar; use Spaces for separate layouts. `tab.create`
+Neither the desktop nor mobile UI has a tab bar; use Spaces for separate layouts. `tab.create`
 remains available for compatibility, but creates a separate workspace with its
 initial tab and root pane instead of adding a tab to the source workspace. Its
 `workspace_id` selects the source; callers must not assume the returned tab
 belongs to that workspace. `tab.list` and `tab.get` can inspect tab records,
 including records restored from legacy multi-tab snapshots. Legacy snapshots
-remain valid: this is not a global one-tab invariant, and the desktop does not
-expose their hidden tabs. `tab.focus` focuses the owning workspace, not a
+remain valid: this is not a global one-tab invariant, and neither UI exposes
+their hidden tabs. `tab.focus` focuses the owning workspace, not a
 requested hidden tab, and returns `TabInfo` for the actual active tab (a
 client-shell endpoint reports that client's retained tab). `tab.close` closes
 the entire owning Space—all tabs, panes, PTYs, and plugin records—and returns
@@ -35,7 +35,7 @@ A pane is a real terminal. Herdr renders the terminal output, sends input back t
 
 Panes can be split right or down. They can be renamed manually, read from the CLI, sent input, and closed.
 
-Herdr is mouse-native. You can click panes, workspaces, and agents. You can drag split borders, select text, and use right-click menus. Everything below is also reachable by mouse; keyboard bindings are an optional layer. The desktop sidebar shows Spaces only; the mobile UI is unchanged by this release.
+Herdr is mouse-native. You can click panes, workspaces, and agents. You can drag split borders, select text, and use right-click menus. Everything below is also reachable by mouse; keyboard bindings are an optional layer. Both the desktop sidebar and the mobile switcher show Spaces only.
 
 Use the global menu at the bottom of the Spaces sidebar to sort Spaces by name; grouped worktrees stay together.
 

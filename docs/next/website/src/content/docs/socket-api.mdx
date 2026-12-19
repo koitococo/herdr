@@ -111,7 +111,7 @@ Raw socket method names use dot notation:
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
 | Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
-Tab records, `tab_id` fields, and `HERDR_TAB_ID` remain part of the protocol and runtime. `tab.list` and `tab.get` remain available, including for restored legacy multi-tab sessions. Those sessions do not establish a global one-tab invariant, and desktop UI does not expose their hidden tabs.
+Tab records, `tab_id` fields, and `HERDR_TAB_ID` remain part of the protocol and runtime. `tab.list` and `tab.get` remain available, including for restored legacy multi-tab sessions. Those sessions do not establish a global one-tab invariant, and neither UI exposes their hidden tabs.
 
 For compatibility, `tab.create` creates a separate workspace (Space) with its initial tab and root pane; it does not add a tab to its `workspace_id` source. `workspace_id` selects the source workspace and must identify an existing workspace even when `cwd` is supplied. If omitted, the active workspace is used; with no active workspace, the request returns `workspace_not_found`.
 
@@ -392,9 +392,9 @@ Worktree commands also emit lifecycle events. `worktree.create` emits `workspace
 
 `agent.view.set` installs one transient declarative projection for the built-in
 Agents view. The projection is reevaluated whenever agent facts or current UI
-context change. It controls the expanded and collapsed sidebar, mobile Agents
-list, mouse targets, indexed focus, and next/previous Agent navigation. It does
-not change `agent.list`, notifications, detection, or global attention counts.
+context change. It controls indexed focus and next/previous Agent navigation.
+It does not change `agent.list`, notifications, detection, or global attention
+counts.
 
 Show agents in the currently presented Space or agents needing attention
 elsewhere, then order by attention and most recent state transition:
@@ -772,7 +772,7 @@ Use `pane.report_metadata` when a user hook wants to customize presentation with
 
 Metadata reports are display-only. Valid metadata can override the pane title, displayed agent name, visible state labels, and arbitrary named tokens. `working`, `blocked`, `idle`, waits, notifications, and rollups still come from semantic state. Native session restore comes from stored official session references. `agent` is an optional guard for presentation fields against the authoritative agent label; `applies_to_source` similarly guards presentation fields against the active lifecycle authority source. These guards do not apply to token patches: token reporters own clearing and TTL refresh. Use `display_agent` to change the visible name. `state_labels` keys must be `idle`, `working`, `blocked`, `done`, or `unknown`.
 
-Token maps are per-resource patches. A string sets a key, JSON `null` clears it, and omitted keys remain unchanged. The latest accepted update wins. Optional TTL applies independently to token keys updated by that report. Pane tokens are exposed by pane and agent get/list responses and remain available to retained Agent-sidebar configuration, but do not render in the desktop UI. A report may mention at most 16 token keys, and a pane or workspace may retain at most 32 keys. Token names are 1–32 ASCII letters, digits, underscores, or hyphens.
+Token maps are per-resource patches. A string sets a key, JSON `null` clears it, and omitted keys remain unchanged. The latest accepted update wins. Optional TTL applies independently to token keys updated by that report. Pane tokens are exposed by pane and agent get/list responses and remain available to retained Agent-sidebar configuration, but do not render in the UI. A report may mention at most 16 token keys, and a pane or workspace may retain at most 32 keys. Token names are 1–32 ASCII letters, digits, underscores, or hyphens.
 
 Workspace tokens use the same contract:
 

@@ -74,15 +74,6 @@ pub(super) enum ClientMobileTarget {
         endpoint_id: ClientEndpointId,
         workspace_id: String,
     },
-    NewTab,
-    Tab {
-        endpoint_id: ClientEndpointId,
-        tab_id: String,
-    },
-    Agent {
-        endpoint_id: ClientEndpointId,
-        pane_id: String,
-    },
     Menu(usize),
 }
 

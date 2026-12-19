@@ -226,7 +226,7 @@ herdr tab rename <tab_id> <label>
 herdr tab close <tab_id>
 ```
 
-标签页仍是工作区内布局的运行时/API 身份。桌面 UI 没有标签栏，不同布局应使用 Spaces。`tab list` 和 `tab get` 仍可检查标签页身份，包括从旧版多标签快照恢复的记录。
+标签页仍是工作区内布局的运行时/API 身份。桌面端和移动端 UI 都没有标签栏，不同布局应使用 Spaces。`tab list` 和 `tab get` 仍可检查标签页身份，包括从旧版多标签快照恢复的记录。
 
 为保持兼容，`tab create` 会创建一个带有初始标签页和根窗格的独立工作区（Space），而不是向来源工作区添加标签页。`--workspace` 指定来源工作区，而非新工作区；即使提供 `--cwd`，它也必须是有效的现有工作区。省略时使用活动工作区；没有活动工作区则返回 `workspace_not_found`。显式 `--cwd` 优先决定新终端的工作目录；否则由来源工作区的焦点窗格和现有 `terminal.new_cwd` 策略决定。`--env` 遵循普通新终端环境规则，`--label` 同时设置新工作区和初始标签页的名称。默认不会切换到新 Space；`--focus` 激活新 Space，`--no-focus` 显式保留默认行为。
 

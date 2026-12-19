@@ -230,8 +230,8 @@ herdr tab rename <tab_id> <label>
 herdr tab close <tab_id>
 ```
 
-Tabs remain runtime and protocol identities inside a workspace. The desktop UI
-has no tab bar; use Spaces for separate layouts. `tab list` and `tab get` can
+Tabs remain runtime and protocol identities inside a workspace. Neither the
+desktop nor mobile UI has a tab bar; use Spaces for separate layouts. `tab list` and `tab get` can
 inspect tab identity, including records restored from legacy multi-tab sessions.
 
 `tab create` is a compatibility route for creating a separate workspace (a
@@ -399,7 +399,7 @@ herdr pane report-metadata <pane_id> \
 
 Metadata text is normalized before storage. Herdr trims surrounding whitespace, removes control characters, and caps `--title`, `--display-agent`, each `--state-label`, and token values at 80 characters. Empty normalized token values clear that key.
 
-`--token` patches one named display value; `--clear-token` removes one. Unmentioned tokens remain unchanged. Pane tokens remain available through pane and agent API responses and the retained Agent-sidebar configuration, but do not render in the desktop UI; workspace tokens are available to Space rows. TTL applies independently to the token keys updated by that call.
+`--token` patches one named display value; `--clear-token` removes one. Unmentioned tokens remain unchanged. Pane tokens remain available through pane and agent API responses and the retained Agent-sidebar configuration, but do not render in the UI; workspace tokens are available to Space rows. TTL applies independently to the token keys updated by that call.
 
 `--source` and `--applies-to-source` must be 80 characters or fewer and may contain only ASCII letters, digits, colon, dot, underscore, and hyphen. `--ttl-ms` makes metadata expire automatically and must be between `1` and `86400000` milliseconds. Omit it for metadata that should stay until replaced, cleared, or the pane closes. `--seq` lets Herdr ignore stale reports from the same `--source`; stale reports are accepted by the API but ignored by pane state. A pane or workspace accepts sequenced token reports from at most 32 distinct sources during its lifetime; clearing or expiry does not release those source slots.
 

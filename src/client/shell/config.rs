@@ -428,7 +428,7 @@ impl ClientShellConfig {
         sidebar_width: u16,
     ) -> ClientShellLayout {
         if cols <= self.mobile_width_threshold {
-            let header_height = rows.min(2);
+            let header_height = rows.min(1);
             return ClientShellLayout {
                 sidebar: Rect::default(),
                 tab_bar: Rect::default(),
@@ -453,9 +453,9 @@ impl ClientShellConfig {
         .min(cols.saturating_sub(1));
         let main = Rect::new(sidebar_width, 0, cols.saturating_sub(sidebar_width), rows);
 
-        // Desktop is Spaces-only. Keep the tab rectangle empty so tab chrome,
-        // new-tab controls, and tab drag hit targets cannot be rendered or
-        // entered, while mobile continues to use its dedicated switcher.
+        // Desktop and mobile are Spaces-only. Keep the tab rectangle empty so
+        // tab chrome, new-tab controls, and tab drag hit targets cannot be
+        // rendered or entered.
         ClientShellLayout {
             sidebar: Rect::new(0, 0, sidebar_width, rows),
             tab_bar: Rect::default(),

@@ -107,7 +107,7 @@ herdr pane read w1:p2 --source recent --lines 50
 | 集成 | `integration.install`、`integration.uninstall` |
 | 插件 | `plugin.link`、`plugin.list`、`plugin.unlink`、`plugin.enable`、`plugin.disable`、`plugin.action.list`、`plugin.action.invoke`、`plugin.log.list`、`plugin.pane.open`、`plugin.pane.focus`、`plugin.pane.close` |
 
-标签页记录、`tab_id` 字段和 `HERDR_TAB_ID` 仍属于协议和运行时。`tab.list` 和 `tab.get` 仍可使用，包括读取从旧版多标签快照恢复的记录。这不保证全局只有一个标签页；桌面 UI 不会显示这些隐藏标签页。
+标签页记录、`tab_id` 字段和 `HERDR_TAB_ID` 仍属于协议和运行时。`tab.list` 和 `tab.get` 仍可使用，包括读取从旧版多标签快照恢复的记录。这不保证全局只有一个标签页；两端 UI 都不会显示这些隐藏标签页。
 
 为保持兼容，`tab.create` 会创建一个带有初始标签页和根窗格的独立工作区（Space），而不是向 `workspace_id` 指定的来源工作区添加标签页。`workspace_id` 选择来源工作区；即使提供 `cwd`，它也必须是有效的现有工作区。省略时使用活动工作区；没有活动工作区则返回 `workspace_not_found`。
 
@@ -312,8 +312,8 @@ Worktree 命令也发出生命周期事件。`worktree.create` 发出 `workspace
 ## 智能体视图查询
 
 `agent.view.set` 为内置 Agents 视图设置一个临时的声明式投影。智能体信息或当前
-UI 上下文变化时,该投影会重新求值。它控制展开和折叠的侧边栏、移动端 Agents
-列表、鼠标目标、编号聚焦以及上一个/下一个智能体的导航顺序。它不会改变
+UI 上下文变化时,该投影会重新求值。它控制编号聚焦以及上一个/下一个智能体的
+导航顺序。它不会改变
 `agent.list`、通知、检测或全局待处理计数。
 
 下面的示例显示当前呈现的 Space 中的智能体,以及其他位置需要处理的智能体,
