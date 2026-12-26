@@ -34,10 +34,44 @@ const STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_INITIAL_REQUEST_BYTES: usize = 1024 * 1024;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
+#[cfg(unix)]
+struct ActivatedListener {
+    socket: std::os::unix::net::UnixListener,
+    accepting: std::sync::Mutex<bool>,
+}
+
+#[cfg(unix)]
+impl ActivatedListener {
+    // During handoff both processes share the same accept queue. Poll outside
+    // the lock so the old server can stop accepting even when the queue is empty.
+    fn accept(&self, running: &AtomicBool) -> Option<io::Result<LocalStream>> {
+        use std::os::fd::AsRawFd;
+        while running.load(Ordering::Relaxed) {
+            if let Err(err) = crate::platform::poll_fd_readable(self.socket.as_raw_fd(), -1) {
+                return Some(Err(err));
+            }
+            let accepting = self.accepting.lock().expect("listener gate poisoned");
+            if !*accepting {
+                drop(accepting);
+                std::thread::park();
+                continue;
+            }
+            match self.socket.accept() {
+                Ok((stream, _)) => return Some(Ok(LocalStream::UdSocket(stream.into()))),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
+                Err(err) => return Some(Err(err)),
+            }
+        }
+        None
+    }
+}
+
 pub struct ServerHandle {
     _thread: std::thread::JoinHandle<()>,
     path: PathBuf,
-    identity: SocketFileIdentity,
+    identity: Option<SocketFileIdentity>,
+    #[cfg(unix)]
+    activated: Option<Arc<ActivatedListener>>,
     running: Arc<AtomicBool>,
 }
 
@@ -54,8 +88,26 @@ impl Drop for ServerHandle {
 }
 
 impl ServerHandle {
+    #[cfg(unix)]
+    pub(crate) fn inherited_listener(&self) -> Option<&std::os::unix::net::UnixListener> {
+        self.activated.as_ref().map(|listener| &listener.socket)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn set_accepting(&self, enabled: bool) {
+        if let Some(listener) = &self.activated {
+            *listener.accepting.lock().expect("listener gate poisoned") = enabled;
+            if enabled {
+                self._thread.thread().unpark();
+            }
+        }
+    }
+
     pub(crate) fn remove_socket_file_if_owned(&self) -> std::io::Result<()> {
-        remove_socket_file_if_owned(&self.path, &self.identity)
+        match &self.identity {
+            Some(identity) => remove_socket_file_if_owned(&self.path, identity),
+            None => Ok(()),
+        }
     }
 }
 
@@ -63,8 +115,15 @@ pub(crate) fn start_server_with_stop_control(
     api_tx: ApiRequestSender,
     event_hub: EventHub,
     server_stop: ServerStop,
+    inherited: Option<crate::ipc::LocalListener>,
 ) -> std::io::Result<ServerHandle> {
-    start_server_inner(api_tx, event_hub, default_capabilities(), Some(server_stop))
+    start_server_inner(
+        api_tx,
+        event_hub,
+        default_capabilities(),
+        Some(server_stop),
+        inherited,
+    )
 }
 
 fn default_capabilities() -> Option<ServerCapabilities> {
@@ -83,13 +142,22 @@ fn start_server_inner(
     event_hub: EventHub,
     mut capabilities: Option<ServerCapabilities>,
     server_stop: Option<ServerStop>,
+    inherited: Option<crate::ipc::LocalListener>,
 ) -> std::io::Result<ServerHandle> {
     let path = socket_path();
-    prepare_socket_path(&path)?;
-
-    let listener = bind_local_listener(&path)?;
-    restrict_socket_permissions(&path)?;
-    let identity = socket_file_identity(&path)?;
+    let (listener, identity) = if let Some(listener) = inherited {
+        #[cfg(unix)]
+        {
+            use interprocess::local_socket::{traits::Listener as _, ListenerNonblockingMode};
+            listener.set_nonblocking(ListenerNonblockingMode::Accept)?;
+        }
+        (listener, None)
+    } else {
+        prepare_socket_path(&path)?;
+        let listener = bind_local_listener(&path)?;
+        restrict_socket_permissions(&path)?;
+        (listener, Some(socket_file_identity(&path)?))
+    };
     info!(path = %path.display(), "api server listening");
 
     #[cfg(unix)]
@@ -119,9 +187,28 @@ fn start_server_inner(
 
     let running = Arc::new(AtomicBool::new(true));
     let listener_running = Arc::clone(&running);
+    #[cfg(unix)]
+    let activated = if identity.is_none() {
+        let crate::ipc::LocalListener::UdSocket(socket) = &listener;
+        Some(Arc::new(ActivatedListener {
+            socket: socket.inner().try_clone()?,
+            accepting: std::sync::Mutex::new(false),
+        }))
+    } else {
+        None
+    };
+    #[cfg(unix)]
+    let activation = activated.clone();
     let spawned = crate::thread_spawn::spawn_named("herdr-api-accept", move || {
+        let mut incoming = listener.incoming();
         run_accept_loop(
-            listener.incoming(),
+            std::iter::from_fn(|| {
+                #[cfg(unix)]
+                if let Some(listener) = &activation {
+                    return listener.accept(&listener_running);
+                }
+                incoming.next()
+            }),
             &listener_running,
             ACCEPT_ERROR_BACKOFF,
             |stream| {
@@ -154,7 +241,9 @@ fn start_server_inner(
         Ok(thread) => thread,
         Err(err) => {
             // No ServerHandle owns the socket yet, so its Drop cleanup won't run.
-            let _ = remove_socket_file_if_owned(&path, &identity);
+            if let Some(identity) = &identity {
+                let _ = remove_socket_file_if_owned(&path, identity);
+            }
             return Err(err);
         }
     };
@@ -163,6 +252,8 @@ fn start_server_inner(
         _thread: thread,
         path,
         identity,
+        #[cfg(unix)]
+        activated,
         running,
     })
 }
@@ -1262,7 +1353,7 @@ mod tests {
         let (api_tx, _api_rx) = mpsc::unbounded_channel();
 
         crate::thread_spawn::test_hook::fail_next_spawns(1);
-        let result = start_server_inner(api_tx, EventHub::default(), None, None);
+        let result = start_server_inner(api_tx, EventHub::default(), None, None, None);
         std::env::remove_var(crate::api::SOCKET_PATH_ENV_VAR);
 
         assert!(result.is_err());

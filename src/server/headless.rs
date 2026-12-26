@@ -200,7 +200,7 @@ pub struct HeadlessServer {
     #[cfg(unix)]
     client_listener: LocalListener,
     client_socket_path: PathBuf,
-    client_socket_identity: SocketFileIdentity,
+    client_socket_identity: Option<SocketFileIdentity>,
     clients: HashMap<u64, ClientConnection>,
     clipboard_reads: clipboard::ClipboardReads,
     native_graphics: native_graphics::NativeGraphics,
@@ -313,26 +313,25 @@ fn spawn_windows_client_accept_thread(
 }
 
 impl HeadlessServer {
-    /// Creates and starts the headless server.
-    ///
-    /// This:
-    /// 1. Prepares the client socket path (cleans up stale sockets)
-    /// 2. Binds the client socket listener
-    /// 3. Returns the server ready to run
+    /// Adopt the supervisor's client listener or bind a server-owned socket.
     pub fn new(
         app: app::App,
         config_diagnostics: &[String],
         api_tx: Option<api::ApiRequestSender>,
         api_server: Option<api::ServerHandle>,
         server_stop: ServerStop,
+        inherited: Option<LocalListener>,
     ) -> io::Result<Self> {
         let should_quit = server_stop.flag().clone();
         let client_path = client_socket_path();
-        prepare_socket_path(&client_path)?;
-
-        let listener = bind_local_listener(&client_path)?;
-        restrict_socket_permissions(&client_path)?;
-        let client_socket_identity = socket_file_identity(&client_path)?;
+        let (listener, client_socket_identity) = if let Some(listener) = inherited {
+            (listener, None)
+        } else {
+            prepare_socket_path(&client_path)?;
+            let listener = bind_local_listener(&client_path)?;
+            restrict_socket_permissions(&client_path)?;
+            (listener, Some(socket_file_identity(&client_path)?))
+        };
         info!(path = %client_path.display(), "client protocol socket listening");
 
         // Set non-blocking on Unix so we can poll it from the event loop.

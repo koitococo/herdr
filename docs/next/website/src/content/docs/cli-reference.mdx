@@ -127,6 +127,7 @@ compinit
 
 ```bash
 herdr server
+herdr server --systemd-socket <absolute-api-path>
 herdr server stop
 herdr server reload-config
 herdr server agent-manifests [--json]
@@ -135,6 +136,33 @@ herdr server reload-agent-manifests
 ```
 
 `herdr server` runs the headless server explicitly. Use it for supervised or service-style setups. `reload-config` applies reloadable settings without restarting panes. `agent-manifests` shows the active agent detection manifest sources, cached remote versions, and last remote update results. `update-agent-manifests` fetches remote manifest updates immediately, reloads them into the running server, and prints the updated manifest status; pass `--json` for the raw status response. `reload-agent-manifests` reloads agent detection manifests into the running server after local override edits.
+
+### systemd socket activation (Linux)
+
+The user units in `packaging/systemd/` expect a release binary at `~/.local/bin/herdr`. They use the default API and TUI sockets, `%E/herdr/herdr.sock` and `%E/herdr/herdr-client.sock` (`%E` is normally `~/.config`). Clients using the defaults need no `HERDR_SOCKET_PATH` override.
+
+Installing the units does not migrate a running server. If another server owns these paths, save your work and stop it before enabling the socket. From the repository root, run:
+
+```sh
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+install -Dm644 -t "$units" packaging/systemd/herdr.socket packaging/systemd/herdr.service
+systemctl --user daemon-reload
+systemctl --user enable --now herdr.socket
+herdr status server
+herdr
+```
+
+For API-only activation, remove the second `ListenStream` before enabling the socket. Herdr then creates the TUI socket after startup. If you customize the API path, use the same absolute path for the first `ListenStream`, `--systemd-socket`, and `HERDR_SOCKET_PATH` in the service and clients. Do not combine `--systemd-socket` with `--session`.
+
+To upgrade a running service, replace `~/.local/bin/herdr` with the new binary, then run:
+
+```sh
+systemctl --user reload herdr.service
+```
+
+`ExecReload` runs experimental `herdr server live-handoff` to transfer running panes, not just reload configuration. Both versions must support handoff with systemd sockets. Older servers without that support need a one-time restart, which ends running panes. Keep `ExitType=cgroup` and `Restart=no` so systemd does not stop or restart the replacement when the original process exits.
+
+To stop the server and prevent immediate reactivation, run `systemctl --user stop herdr.socket herdr.service`.
 
 ## Notifications
 

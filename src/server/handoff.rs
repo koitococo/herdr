@@ -1,7 +1,7 @@
 #[cfg(unix)]
 use std::io::{self, Read, Write};
 #[cfg(unix)]
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 #[cfg(unix)]
@@ -18,6 +18,8 @@ use tracing::{info, warn};
 
 #[cfg(unix)]
 const HANDOFF_VERSION: u32 = 1;
+#[cfg(unix)]
+const LISTENER_HANDOFF_VERSION: u32 = 2;
 #[cfg(unix)]
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(unix)]
@@ -51,12 +53,27 @@ pub(crate) struct HandoffManifest {
     /// committed. Absent from manifests written before this field existed.
     #[serde(default)]
     pub host_shutdown_intent: Option<crate::platform::HostShutdownIntent>,
+    /// Whether Herdr, rather than systemd, owns the transferred TUI socket path.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub client_owned: bool,
+}
+
+#[cfg(unix)]
+impl HandoffManifest {
+    pub(crate) fn with_listeners(mut self, client_owned: bool) -> Self {
+        // Older importers must reject this before acknowledging validation:
+        // they would otherwise try to bind the still-active socket paths.
+        self.version = LISTENER_HANDOFF_VERSION;
+        self.client_owned = client_owned;
+        self
+    }
 }
 
 #[cfg(unix)]
 pub(crate) struct ReceivedHandoff {
     pub manifest: HandoffManifest,
     pub fds: Vec<RawFd>,
+    pub listeners: Option<(crate::ipc::LocalListener, crate::ipc::LocalListener)>,
     pub stream: UnixStream,
 }
 
@@ -239,7 +256,7 @@ pub(crate) fn receive(socket_path: &Path, token: &str) -> io::Result<ReceivedHan
     let manifest_line = read_line_unbuffered(&mut stream)?;
     let manifest: HandoffManifest =
         serde_json::from_str(&manifest_line).map_err(io::Error::other)?;
-    if manifest.version != HANDOFF_VERSION {
+    if !matches!(manifest.version, HANDOFF_VERSION | LISTENER_HANDOFF_VERSION) {
         return Err(io::Error::other(format!(
             "unsupported handoff version {}",
             manifest.version
@@ -268,10 +285,28 @@ pub(crate) fn receive(socket_path: &Path, token: &str) -> io::Result<ReceivedHan
     }
     stream.write_all(b"validated\n")?;
     stream.flush()?;
-    let fds = recv_fds(&stream, manifest.panes.len())?;
+    let has_listeners = manifest.version == LISTENER_HANDOFF_VERSION;
+    let expected = manifest.panes.len() + if has_listeners { 2 } else { 0 };
+    let mut fds = recv_fds(&stream, expected)?;
+    let listeners = if has_listeners {
+        // The sender appends API then TUI to the same batched transfer as the
+        // pane descriptors. recv_fds guarantees exactly `expected` fresh fds.
+        let client = fds.pop().expect("received client listener");
+        let api = fds.pop().expect("received API listener");
+        let listener = |fd| {
+            // SAFETY: each SCM_RIGHTS descriptor was removed from fds above
+            // and is now owned solely by the resulting listener.
+            let socket = unsafe { UnixListener::from_raw_fd(fd) };
+            crate::ipc::LocalListener::UdSocket(socket.into())
+        };
+        Some((listener(api), listener(client)))
+    } else {
+        None
+    };
     Ok(ReceivedHandoff {
         manifest,
         fds,
+        listeners,
         stream,
     })
 }
@@ -315,6 +350,7 @@ pub(crate) fn manifest_for(
 ) -> HandoffManifest {
     HandoffManifest {
         version: HANDOFF_VERSION,
+        client_owned: false,
         source_version: crate::build_info::version(),
         source_protocol: crate::protocol::PROTOCOL_VERSION,
         expected_version,
@@ -534,6 +570,13 @@ fn recv_fd_batch(stream: &UnixStream, wanted: usize) -> io::Result<Vec<RawFd>> {
     if out.is_empty() {
         return Err(io::Error::other("handoff fd message missing SCM_RIGHTS"));
     }
+    for &fd in &out {
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+            let err = io::Error::last_os_error();
+            close_raw_fds(&out);
+            return Err(err);
+        }
+    }
     Ok(out)
 }
 
@@ -556,6 +599,38 @@ mod tests {
             sidebar_section_split: None,
             collapsed_space_keys: Default::default(),
         }
+    }
+
+    #[test]
+    fn only_listener_handoffs_require_version_two() {
+        let manifest = manifest_for(empty_snapshot(), Vec::new(), None, None, None, None);
+        let ordinary = serde_json::to_value(&manifest).unwrap();
+        assert_eq!(ordinary["version"], 1);
+        assert!(ordinary.get("client_owned").is_none());
+        let decoded: HandoffManifest = serde_json::from_value(ordinary).unwrap();
+        assert!(!decoded.client_owned);
+
+        for client_owned in [false, true] {
+            let manifest = manifest_for(empty_snapshot(), Vec::new(), None, None, None, None)
+                .with_listeners(client_owned);
+            let encoded = serde_json::to_vec(&manifest).unwrap();
+            let decoded: HandoffManifest = serde_json::from_slice(&encoded).unwrap();
+            assert_eq!(decoded.version, 2);
+            assert_eq!(decoded.client_owned, client_owned);
+        }
+    }
+
+    #[test]
+    fn received_descriptors_are_close_on_exec_across_batches() {
+        let (sender, receiver) = UnixStream::pair().unwrap();
+        let sent = [sender.as_raw_fd(); FDS_PER_MESSAGE + 1];
+        send_fds(&sender, &sent).unwrap();
+        let received = recv_fds(&receiver, sent.len()).unwrap();
+        for &fd in &received {
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        }
+        close_raw_fds(&received);
     }
 
     #[test]

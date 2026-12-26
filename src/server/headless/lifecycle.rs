@@ -104,6 +104,11 @@ impl HeadlessServer {
             .iter()
             .map(|(_, runtime)| runtime.clone())
             .collect();
+        let api_listener = self
+            .api_server
+            .as_ref()
+            .and_then(api::ServerHandle::inherited_listener);
+        let activated = api_listener.is_some();
         let manifest = crate::server::handoff::manifest_for(
             snapshot,
             panes,
@@ -112,6 +117,11 @@ impl HeadlessServer {
             self.api_window_title.clone(),
             self.host_shutdown_intent.get(),
         );
+        let manifest = if activated {
+            manifest.with_listeners(self.client_socket_identity.is_some())
+        } else {
+            manifest
+        };
         let mut import_child = match crate::server::handoff::spawn_handoff_import(
             import_exe.as_deref(),
             &socket_path,
@@ -133,6 +143,12 @@ impl HeadlessServer {
                     continue;
                 };
                 fds.push(runtime.duplicate_handoff_fd()?);
+            }
+            if let Some(api) = api_listener {
+                use std::os::fd::IntoRawFd;
+                let LocalListener::UdSocket(client) = &self.client_listener;
+                fds.push(api.try_clone()?.into_raw_fd());
+                fds.push(client.inner().try_clone()?.into_raw_fd());
             }
             Ok::<(), io::Error>(())
         })();
@@ -172,12 +188,18 @@ impl HeadlessServer {
             return Err(err);
         }
 
-        if let Some(api_server) = &self.api_server {
-            let _ = api_server.remove_socket_file_if_owned();
+        if activated {
+            if let Some(api) = &self.api_server {
+                api.set_accepting(false);
+            }
         } else {
-            let _ = std::fs::remove_file(crate::api::socket_path());
+            if let Some(api_server) = &self.api_server {
+                let _ = api_server.remove_socket_file_if_owned();
+            } else {
+                let _ = std::fs::remove_file(crate::api::socket_path());
+            }
+            let _ = self.cleanup_sockets();
         }
-        let _ = remove_socket_file_if_owned(&self.client_socket_path, &self.client_socket_identity);
         if let Err(err) = crate::server::handoff::wait_ready(&mut stream) {
             crate::server::handoff::cleanup_failed_import_child(&mut import_child);
             match self.wait_then_restore_public_sockets_after_failed_handoff() {
@@ -209,6 +231,10 @@ impl HeadlessServer {
                 }
             }
             return Err(err);
+        }
+        if activated {
+            // The successor now owns cleanup of any Herdr-bound TUI socket.
+            self.client_socket_identity = None;
         }
 
         for (terminal_id, runtime) in self.app.terminal_runtimes.drain_for_handoff() {
@@ -248,6 +274,7 @@ impl HeadlessServer {
             api_tx,
             self.app.event_hub.clone(),
             self.server_stop.clone(),
+            None,
         )?;
 
         let client_path = client_socket_path();
@@ -260,12 +287,18 @@ impl HeadlessServer {
         self.api_server = Some(api_server);
         self.client_listener = listener;
         self.client_socket_path = client_path;
-        self.client_socket_identity = client_socket_identity;
+        self.client_socket_identity = Some(client_socket_identity);
         Ok(())
     }
 
     #[cfg(unix)]
     fn wait_then_restore_public_sockets_after_failed_handoff(&mut self) -> io::Result<()> {
+        if let Some(api) = &self.api_server {
+            if api.inherited_listener().is_some() {
+                api.set_accepting(true);
+                return Ok(());
+            }
+        }
         let timeout = crate::server::handoff::COMMIT_TIMEOUT + Duration::from_secs(2);
         wait_for_old_public_sockets_to_close(timeout)?;
         self.restore_public_sockets_after_failed_handoff()
@@ -366,9 +399,10 @@ impl HeadlessServer {
 
     /// Removes socket files created by the server.
     pub(super) fn cleanup_sockets(&self) -> io::Result<()> {
-        if let Err(err) =
-            remove_socket_file_if_owned(&self.client_socket_path, &self.client_socket_identity)
-        {
+        let Some(identity) = &self.client_socket_identity else {
+            return Ok(());
+        };
+        if let Err(err) = remove_socket_file_if_owned(&self.client_socket_path, identity) {
             if err.kind() != io::ErrorKind::NotFound {
                 warn!(
                     path = %self.client_socket_path.display(),

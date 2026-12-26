@@ -579,6 +579,19 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 
+pub(crate) const SUPPORTS_SYSTEMD_ACTIVATION: bool = cfg!(target_os = "linux");
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn take_systemd_listeners(
+    _api: &std::path::Path,
+    _client: &std::path::Path,
+) -> std::io::Result<(crate::ipc::LocalListener, Option<crate::ipc::LocalListener>)> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "--systemd-socket requires Linux",
+    ))
+}
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

@@ -1,7 +1,15 @@
 use super::*;
 
 /// Run the headless server. This is the entry point called from main.rs.
-pub fn run_server() -> io::Result<()> {
+pub fn run_server(systemd_socket: bool) -> io::Result<()> {
+    // Consume activation state before logging or runtime threads start.
+    let (api_listener, client_listener) = if systemd_socket {
+        let (api, client) =
+            crate::platform::take_systemd_listeners(&api::socket_path(), &client_socket_path())?;
+        (Some(api), client)
+    } else {
+        (None, None)
+    };
     let launcher_warning = crate::platform::leave_launcher_job();
     crate::platform::ignore_server_hangup();
     let args: Vec<String> = std::env::args().collect();
@@ -45,6 +53,7 @@ pub fn run_server() -> io::Result<()> {
         api_tx.clone(),
         event_hub.clone(),
         server_stop.clone(),
+        api_listener,
     ) {
         Ok(server) => server,
         Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
@@ -78,6 +87,7 @@ pub fn run_server() -> io::Result<()> {
             Some(api_tx.clone()),
             Some(_api_server),
             server_stop,
+            client_listener,
         ) {
             Ok(server) => server,
             Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
@@ -87,6 +97,10 @@ pub fn run_server() -> io::Result<()> {
             }
             Err(err) => return Err(err),
         };
+        #[cfg(unix)]
+        if let Some(api) = &server.api_server {
+            api.set_accepting(true);
+        }
 
         info!(
             api_socket = %api::socket_path().display(),
@@ -176,12 +190,24 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
                 "test handoff import failure after restored",
             ));
         }
-        wait_for_old_public_sockets_to_close(Duration::from_secs(5))?;
+        let (api_listener, client_listener) = match received.listeners {
+            Some((api, client)) => (Some(api), Some(client)),
+            None => {
+                wait_for_old_public_sockets_to_close(Duration::from_secs(5))?;
+                (None, None)
+            }
+        };
+        let client_identity = if received.manifest.client_owned {
+            Some(socket_file_identity(&client_socket_path())?)
+        } else {
+            None
+        };
 
         let api_server = api::start_server_with_stop_control(
             api_tx.clone(),
             event_hub.clone(),
             server_stop.clone(),
+            api_listener,
         )?;
         let mut server = HeadlessServer::new(
             app,
@@ -189,6 +215,7 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
             Some(api_tx.clone()),
             Some(api_server),
             server_stop,
+            client_listener,
         )?;
         // Carried across before any client attaches, so the first title sent is
         // the override rather than the configured one it replaced.
@@ -199,6 +226,12 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
             .set(received.manifest.host_shutdown_intent);
         crate::server::handoff::report_ready(&mut received.stream)?;
         crate::server::handoff::wait_committed(&mut received.stream)?;
+        if client_identity.is_some() {
+            server.client_socket_identity = client_identity;
+        }
+        if let Some(api) = &server.api_server {
+            api.set_accepting(true);
+        }
         server.app.assume_handoff_ownership();
         server.app.unpause_handoff_readers();
         server.pending_handoff_repaint_nudge = true;

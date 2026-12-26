@@ -106,7 +106,7 @@ fn test_headless_server_with_event_hub(event_hub: api::EventHub) -> HeadlessServ
         #[cfg(unix)]
         client_listener: listener,
         client_socket_path: socket_path,
-        client_socket_identity,
+        client_socket_identity: Some(client_socket_identity),
         clients: HashMap::new(),
         clipboard_reads: Default::default(),
         native_graphics: Default::default(),

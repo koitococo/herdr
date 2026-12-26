@@ -123,6 +123,7 @@ compinit
 
 ```bash
 herdr server
+herdr server --systemd-socket <absolute-api-path>
 herdr server stop
 herdr server reload-config
 herdr server agent-manifests [--json]
@@ -131,6 +132,33 @@ herdr server reload-agent-manifests
 ```
 
 `herdr server` はヘッドレスサーバーを明示的に起動します。監視下やサービス的な構成で使ってください。`reload-config` はペインを再起動せずにリロード可能な設定を適用します。`agent-manifests` は、アクティブなエージェント検出マニフェストのソース、キャッシュされたリモートバージョン、直近のリモート更新結果を表示します。`update-agent-manifests` はリモートマニフェストの更新を即座に取得し、実行中のサーバーにリロードして、更新後のマニフェスト状態を表示します。生のステータスレスポンスが欲しいときは `--json` を渡してください。`reload-agent-manifests` は、ローカルオーバーライドの編集後にエージェント検出マニフェストを実行中のサーバーにリロードします。
+
+### systemd ソケットアクティベーション（Linux）
+
+`packaging/systemd/` のユーザーユニットは、`~/.local/bin/herdr` にあるリリース版を起動します。API と TUI のソケットにはそれぞれ既定のパス `%E/herdr/herdr.sock` と `%E/herdr/herdr-client.sock` を使います（`%E` は通常 `~/.config`）。既定のパスを使うクライアントでは `HERDR_SOCKET_PATH` の設定は不要です。
+
+ユニットをインストールしても、実行中のサーバーは自動で移行されません。別のサーバーがこれらのパスを使用している場合は、作業を保存してそのサーバーを停止してからソケットを有効にしてください。リポジトリのルートで次のコマンドを実行します。
+
+```sh
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+install -Dm644 -t "$units" packaging/systemd/herdr.socket packaging/systemd/herdr.service
+systemctl --user daemon-reload
+systemctl --user enable --now herdr.socket
+herdr status server
+herdr
+```
+
+API 接続だけで起動する場合は、ソケットを有効にする前に 2 つ目の `ListenStream` を削除します。起動後に Herdr が TUI ソケットを作成します。API のパスを変更する場合は、最初の `ListenStream`、`--systemd-socket`、サービスとクライアントの `HERDR_SOCKET_PATH` に同じ絶対パスを指定してください。`--systemd-socket` と `--session` は併用できません。
+
+実行中のサービスを更新するには、`~/.local/bin/herdr` を新しいバイナリに置き換えてから次のコマンドを実行します。
+
+```sh
+systemctl --user reload herdr.service
+```
+
+`ExecReload` は設定を再読み込みするだけでなく、実験的な `herdr server live-handoff` を実行して、実行中のペインを新しいサーバーに引き継ぎます。新旧両方のバージョンが systemd ソケット使用時の引き継ぎに対応している必要があります。未対応の旧サーバーは初回の更新時に一度再起動する必要があり、実行中のペインも終了します。元のプロセスが終了したときに systemd が新しいサーバーを停止または再起動しないよう、`ExitType=cgroup` と `Restart=no` を残してください。
+
+サーバーを停止し、新しい接続による即時の再起動を防ぐには、`systemctl --user stop herdr.socket herdr.service` を実行します。
 
 ## 通知
 

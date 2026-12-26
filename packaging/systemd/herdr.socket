@@ -1,0 +1,13 @@
+[Unit]
+Description=Herdr API and client sockets
+
+[Socket]
+ListenStream=%E/herdr/herdr.sock
+ListenStream=%E/herdr/herdr-client.sock
+Accept=no
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -123,6 +123,7 @@ compinit
 
 ```bash
 herdr server
+herdr server --systemd-socket <absolute-api-path>
 herdr server stop
 herdr server reload-config
 herdr server agent-manifests [--json]
@@ -131,6 +132,33 @@ herdr server reload-agent-manifests
 ```
 
 `herdr server` 显式运行无界面服务器,适合被监管或服务式的部署。`reload-config` 在不重启窗格的情况下应用可重载设置。`agent-manifests` 显示生效的智能体检测清单来源、缓存的远程版本和最近的远程更新结果。`update-agent-manifests` 立即拉取远程清单更新,重载到运行中的服务器,并打印更新后的清单状态;要原始状态响应就加 `--json`。`reload-agent-manifests` 在编辑本地覆盖后,把智能体检测清单重载到运行中的服务器。
+
+### systemd 套接字激活（Linux）
+
+`packaging/systemd/` 中的用户单元默认从 `~/.local/bin/herdr` 启动发布版。API 和 TUI 套接字分别使用默认路径 `%E/herdr/herdr.sock` 和 `%E/herdr/herdr-client.sock`（`%E` 通常是 `~/.config`）。使用默认路径的客户端无需设置 `HERDR_SOCKET_PATH`。
+
+安装单元不会自动迁移正在运行的服务器。如果已有服务器占用这些路径，请先保存工作并停止该服务器，再启用套接字。在仓库根目录执行：
+
+```sh
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+install -Dm644 -t "$units" packaging/systemd/herdr.socket packaging/systemd/herdr.service
+systemctl --user daemon-reload
+systemctl --user enable --now herdr.socket
+herdr status server
+herdr
+```
+
+如果只允许 API 连接触发启动，请在启用套接字前删除第二条 `ListenStream`。Herdr 会在启动后自行创建 TUI 套接字。如果自定义 API 路径，请让第一条 `ListenStream`、`--systemd-socket` 以及服务和客户端的 `HERDR_SOCKET_PATH` 使用同一绝对路径。`--systemd-socket` 不能与 `--session` 同时使用。
+
+升级正在运行的服务时，先用新版二进制文件替换 `~/.local/bin/herdr`，再执行：
+
+```sh
+systemctl --user reload herdr.service
+```
+
+`ExecReload` 会执行实验性命令 `herdr server live-handoff`，将运行中的窗格交给新服务器，而不只是重新加载配置。新旧版本都必须支持在 systemd 套接字激活模式下交接。不支持此功能的旧服务器首次升级时需要重启一次，运行中的窗格也会随之结束。请保留 `ExitType=cgroup` 和 `Restart=no`，以免原进程退出时 systemd 停止或重启新服务器。
+
+运行 `systemctl --user stop herdr.socket herdr.service` 可停止服务器并防止新连接立即将其重新激活。
 
 ## 通知
 

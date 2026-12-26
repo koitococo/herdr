@@ -13,6 +13,17 @@ pub(super) fn run_server_command(args: &[String]) -> std::io::Result<Option<i32>
     };
 
     match subcommand {
+        "--systemd-socket" if crate::platform::SUPPORTS_SYSTEMD_ACTIVATION => {
+            if crate::session::explicit_session_requested() {
+                eprintln!("error: --systemd-socket cannot be combined with --session");
+                return Ok(Some(2));
+            }
+            if !matches!(&args[1..], [path] if std::path::Path::new(path).is_absolute()) {
+                eprintln!("usage: herdr server --systemd-socket <absolute-api-path>");
+                return Ok(Some(2));
+            }
+            Ok(None)
+        }
         "stop" => server_stop(&args[1..]).map(Some),
         "live-handoff" => server_live_handoff(&args[1..]).map(Some),
         "--handoff-import" => Ok(None),
@@ -257,6 +268,11 @@ fn parse_live_handoff_params(args: &[String]) -> Result<ServerLiveHandoffParams,
 fn print_server_help() {
     eprintln!("herdr server commands:");
     eprintln!("  herdr server                run as headless server");
+    if crate::platform::SUPPORTS_SYSTEMD_ACTIVATION {
+        eprintln!(
+            "  herdr server --systemd-socket <absolute-api-path>  use systemd socket activation"
+        );
+    }
     #[cfg(windows)]
     eprintln!("  herdr server --allow-unelevated-clients  allow ordinary same-account clients to control an elevated server");
     eprintln!("  herdr server stop           stop the running server via the API socket");
@@ -270,6 +286,18 @@ fn print_server_help() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systemd_socket_requires_one_absolute_path() {
+        for args in [
+            vec!["--systemd-socket"],
+            vec!["--systemd-socket", "relative.sock"],
+            vec!["--systemd-socket", "/run/api.sock", "extra"],
+        ] {
+            let args = args.into_iter().map(String::from).collect::<Vec<_>>();
+            assert_eq!(run_server_command(&args).unwrap(), Some(2));
+        }
+    }
 
     #[test]
     fn update_agent_manifest_status_fetches_reloads_then_reads_status() {

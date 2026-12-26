@@ -638,7 +638,12 @@ fn main() -> io::Result<()> {
     }
 
     if args.get(1).map(|s| s.as_str()) == Some("server") {
-        return server::headless::run_server();
+        let systemd_socket = args.get(2).is_some_and(|arg| arg == "--systemd-socket");
+        if systemd_socket {
+            // The CLI validated the path; set it before the server starts any threads.
+            std::env::set_var(api::SOCKET_PATH_ENV_VAR, &args[3]);
+        }
+        return server::headless::run_server(systemd_socket);
     }
 
     // Hidden client mode: connect to an existing server's client socket.
@@ -774,6 +779,11 @@ fn main() -> io::Result<()> {
         println!();
         println!("Advanced commands:");
         println!("  {:<32} Run as headless server", "herdr server");
+        if platform::SUPPORTS_SYSTEMD_ACTIVATION {
+            println!(
+                "  herdr server --systemd-socket <absolute-api-path>  Use systemd socket activation"
+            );
+        }
         println!();
         {
             let mut stdout = io::stdout().lock();
