@@ -594,23 +594,25 @@ async fn run_client_loop(
         input::stdin_reader_loop(
             stdin_tx,
             &stdin_quit,
-            will_query_host_terminal_theme,
-            stdin_host_theme_query_pending,
-            will_query_host_cell_size,
-            stdin_mouse_capture_active,
-            stdin_sgr_pixels_active,
-            stdin_escape_disambiguation_active,
-            stdin_initial_host_input,
-            #[cfg(unix)]
-            stdin_direct_response,
-            #[cfg(unix)]
-            stdin_direct_response_active,
-            #[cfg(unix)]
-            host_clipboard_read,
-            #[cfg(unix)]
-            intercept_host_clipboard,
-            #[cfg(unix)]
-            host_paste_epoch,
+            input::StdinReaderConfig {
+                host_color_query_sent: will_query_host_terminal_theme,
+                host_theme_query_pending: stdin_host_theme_query_pending,
+                host_cell_size_query_sent: will_query_host_cell_size,
+                host_mouse_capture_active: stdin_mouse_capture_active,
+                host_sgr_pixels_active: stdin_sgr_pixels_active,
+                host_escape_disambiguation_active: stdin_escape_disambiguation_active,
+                initial_host_input: stdin_initial_host_input,
+                #[cfg(unix)]
+                direct_response: stdin_direct_response,
+                #[cfg(unix)]
+                direct_response_active: stdin_direct_response_active,
+                #[cfg(unix)]
+                host_clipboard_read,
+                #[cfg(unix)]
+                intercept_host_clipboard,
+                #[cfg(unix)]
+                host_paste_epoch,
+            },
         );
     });
 

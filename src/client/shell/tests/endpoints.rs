@@ -1519,8 +1519,13 @@ fn expanded_machine_sidebar_applies_space_row_gap_within_each_machine() {
         remote_workspaces[1].rect.bottom() + 1
     );
 
+    // Fit the remote group, including its gap, regardless of the sidebar chrome.
+    let chrome = 40 - state.hits.workspace_body.height;
+    let remote_height = remote_workspaces[2].rect.bottom() - remote_workspaces[0].rect.y;
     state.workspace_scroll = usize::MAX;
-    state.compose(100, 10).expect("scrolled endpoint frame");
+    state
+        .compose(100, chrome + remote_height)
+        .expect("scrolled endpoint frame");
     let metrics = state
         .hits
         .workspace_scroll_metrics

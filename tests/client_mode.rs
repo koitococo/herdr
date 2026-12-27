@@ -1135,12 +1135,10 @@ fn federated_launch_opens_local_directly_while_saved_ssh_is_unavailable() {
         let config_home = base.join("config");
         let runtime_dir = base.join("runtime");
         let api_socket = runtime_dir.join("herdr.sock");
-        fs::create_dir_all(config_home.join(app_dir_name())).unwrap();
-        fs::write(
-            config_home.join(app_dir_name()).join("config.toml"),
-            "onboarding = false\n",
-        )
-        .unwrap();
+        let client_socket = runtime_dir.join("herdr-client.sock");
+        let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
+        wait_for_socket(&api_socket, Duration::from_secs(10));
+        wait_for_socket(&client_socket, Duration::from_secs(10));
         let catalog_dir = runtime_dir
             .join("state")
             .join(app_dir_name())
@@ -1161,7 +1159,7 @@ fn federated_launch_opens_local_directly_while_saved_ssh_is_unavailable() {
             std::env::var("PATH").unwrap_or_default()
         );
 
-        // Exercise both auto-start and a subsequent attach to the healthy Local server.
+        // Exercise both default launch and explicit client attach to the healthy Local server.
         for args in [&[][..], &["client"][..]] {
             let client = spawn_client_process_with_args_and_env(
                 &config_home,
@@ -1172,7 +1170,6 @@ fn federated_launch_opens_local_directly_while_saved_ssh_is_unavailable() {
             );
             let output =
                 spawn_pty_drain(client._master.as_ref().unwrap().try_clone_reader().unwrap());
-            wait_for_socket(&api_socket, Duration::from_secs(10));
             assert!(wait_until(
                 Duration::from_secs(10),
                 Duration::from_millis(20),
@@ -1198,10 +1195,7 @@ fn federated_launch_opens_local_directly_while_saved_ssh_is_unavailable() {
             drop(input);
             drop(client);
         }
-        let _ = send_json_request(
-            &api_socket,
-            r#"{"id":"stop","method":"server.stop","params":{}}"#,
-        );
+        drop(server);
         cleanup_test_base(&base);
     }
 }

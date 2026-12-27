@@ -312,6 +312,8 @@ fn duplicate_repo_parents_remain_visible_and_focusable_when_collapsed() {
         state.set_snapshot(Box::new(projected));
         state.set_pane_surface(surface());
         for collapsed in [false, true] {
+            // Each layout tests a single click, not a double-click to rename.
+            state.clear_workspace_double_clicks();
             if collapsed {
                 state.collapsed_groups.insert("repo".into());
             }

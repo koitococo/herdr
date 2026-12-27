@@ -30,43 +30,60 @@ pub(super) mod windows_vti;
 // Stdin reader thread
 // ---------------------------------------------------------------------------
 
+pub(super) struct StdinReaderConfig {
+    pub host_color_query_sent: bool,
+    pub host_theme_query_pending: Arc<AtomicU32>,
+    pub host_cell_size_query_sent: bool,
+    pub host_mouse_capture_active: Arc<AtomicBool>,
+    pub host_sgr_pixels_active: Arc<AtomicBool>,
+    pub host_escape_disambiguation_active: bool,
+    pub initial_host_input: Vec<u8>,
+    #[cfg(unix)]
+    pub direct_response: Arc<std::sync::Mutex<super::direct_graphics::ResponseMatcher>>,
+    #[cfg(unix)]
+    pub direct_response_active: Arc<AtomicBool>,
+    #[cfg(unix)]
+    pub host_clipboard_read: bool,
+    #[cfg(unix)]
+    pub intercept_host_clipboard: bool,
+    #[cfg(unix)]
+    pub host_paste_epoch: Arc<std::sync::atomic::AtomicU64>,
+}
+
 /// Reads raw bytes from stdin and sends them to the main event loop.
 ///
 /// This runs on a dedicated thread because stdin reading is blocking.
 /// The main loop receives the raw bytes and forwards them as
 /// `ClientMessage::Input` to the server.
-pub fn stdin_reader_loop(
+pub(super) fn stdin_reader_loop(
     event_tx: mpsc::Sender<ClientLoopEvent>,
     should_quit: &Arc<AtomicBool>,
-    host_color_query_sent: bool,
-    host_theme_query_pending: Arc<AtomicU32>,
-    host_cell_size_query_sent: bool,
-    host_mouse_capture_active: Arc<AtomicBool>,
-    host_sgr_pixels_active: Arc<AtomicBool>,
-    host_escape_disambiguation_active: bool,
-    initial_host_input: Vec<u8>,
-    #[cfg(unix)] direct_response: Arc<std::sync::Mutex<super::direct_graphics::ResponseMatcher>>,
-    #[cfg(unix)] direct_response_active: Arc<AtomicBool>,
-    #[cfg(unix)] host_clipboard_read: bool,
-    #[cfg(unix)] intercept_host_clipboard: bool,
-    #[cfg(unix)] host_paste_epoch: Arc<std::sync::atomic::AtomicU64>,
+    config: StdinReaderConfig,
 ) {
     #[cfg(windows)]
     {
         let _ = (
-            host_theme_query_pending,
-            host_cell_size_query_sent,
-            host_mouse_capture_active,
-            host_sgr_pixels_active,
+            config.host_theme_query_pending,
+            config.host_cell_size_query_sent,
+            config.host_mouse_capture_active,
+            config.host_sgr_pixels_active,
+            config.host_escape_disambiguation_active,
+            config.initial_host_input,
         );
-        let _ = (host_escape_disambiguation_active, initial_host_input);
-        windows_stdin_reader_loop(event_tx, should_quit, host_color_query_sent);
+        windows_stdin_reader_loop(event_tx, should_quit, config.host_color_query_sent);
     }
 
     #[cfg(unix)]
-    unix_stdin_reader_loop(
-        event_tx,
-        should_quit,
+    unix_stdin_reader_loop(event_tx, should_quit, config);
+}
+
+#[cfg(unix)]
+fn unix_stdin_reader_loop(
+    event_tx: mpsc::Sender<ClientLoopEvent>,
+    should_quit: &Arc<AtomicBool>,
+    config: StdinReaderConfig,
+) {
+    let StdinReaderConfig {
         host_color_query_sent,
         host_theme_query_pending,
         host_cell_size_query_sent,
@@ -79,26 +96,7 @@ pub fn stdin_reader_loop(
         host_clipboard_read,
         intercept_host_clipboard,
         host_paste_epoch,
-    );
-}
-
-#[cfg(unix)]
-fn unix_stdin_reader_loop(
-    event_tx: mpsc::Sender<ClientLoopEvent>,
-    should_quit: &Arc<AtomicBool>,
-    host_color_query_sent: bool,
-    host_theme_query_pending: Arc<AtomicU32>,
-    host_cell_size_query_sent: bool,
-    host_mouse_capture_active: Arc<AtomicBool>,
-    host_sgr_pixels_active: Arc<AtomicBool>,
-    host_escape_disambiguation_active: bool,
-    initial_host_input: Vec<u8>,
-    direct_response: Arc<std::sync::Mutex<super::direct_graphics::ResponseMatcher>>,
-    direct_response_active: Arc<AtomicBool>,
-    host_clipboard_read: bool,
-    intercept_host_clipboard: bool,
-    host_paste_epoch: Arc<std::sync::atomic::AtomicU64>,
-) {
+    } = config;
     let stdin = io::stdin();
     let mut reader = stdin.lock();
     let mut scratch = [0u8; 4096];

@@ -5,7 +5,7 @@
 pub mod support;
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,7 +32,7 @@ fn unique_test_dir() -> PathBuf {
 }
 
 struct SpawnedHerdr {
-    _master: Box<dyn MasterPty + Send>,
+    master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
 }
 
@@ -81,17 +81,25 @@ fn test_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn spawn_server(
+fn app_dir_name() -> &'static str {
+    if cfg!(debug_assertions) {
+        "herdr-dev"
+    } else {
+        "herdr"
+    }
+}
+
+fn spawn_herdr(
     config_home: &Path,
     runtime_dir: &Path,
     api_socket_path: &Path,
-    _client_socket_path: &Path,
+    args: &[&str],
 ) -> SpawnedHerdr {
-    fs::create_dir_all(config_home.join("herdr")).unwrap();
+    fs::create_dir_all(config_home.join(app_dir_name())).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
     fs::write(
-        config_home.join("herdr/config.toml"),
+        config_home.join(app_dir_name()).join("config.toml"),
         "onboarding = false\n",
     )
     .unwrap();
@@ -107,7 +115,10 @@ fn spawn_server(
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_herdr"));
     support::isolate_herdr_test_process(&mut cmd);
-    cmd.arg("server");
+    cmd.args(args);
+    cmd.env_remove("HERDR_CONFIG_PATH");
+    cmd.env("HERDR_LOG", "herdr=info");
+    cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("HERDR_SOCKET_PATH", api_socket_path);
@@ -120,54 +131,21 @@ fn spawn_server(
     drop(pair.slave);
 
     SpawnedHerdr {
-        _master: pair.master,
+        master: pair.master,
         child,
     }
 }
 
-/// Spawn `herdr` (no subcommand) — the auto-detect launch path.
-fn spawn_herdr_auto(
+fn spawn_server(
     config_home: &Path,
     runtime_dir: &Path,
-    api_socket_path: &Path,
-    _client_socket_path: &Path,
+    api_socket: &Path,
+    client_socket: &Path,
 ) -> SpawnedHerdr {
-    fs::create_dir_all(config_home.join("herdr")).unwrap();
-    fs::create_dir_all(runtime_dir).unwrap();
-    register_runtime_dir(runtime_dir);
-    fs::write(
-        config_home.join("herdr/config.toml"),
-        "onboarding = false\n",
-    )
-    .unwrap();
-
-    let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
-
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_herdr"));
-    support::isolate_herdr_test_process(&mut cmd);
-    // No subcommand → auto-detect launch.
-    cmd.env("XDG_CONFIG_HOME", config_home);
-    cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
-    cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
-
-    let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
-    drop(pair.slave);
-
-    SpawnedHerdr {
-        _master: pair.master,
-        child,
-    }
+    let server = spawn_herdr(config_home, runtime_dir, api_socket, &["server"]);
+    wait_for_socket(api_socket, Duration::from_secs(10));
+    wait_for_socket(client_socket, Duration::from_secs(10));
+    server
 }
 
 fn ping_socket(socket_path: &Path) -> String {
@@ -208,31 +186,11 @@ fn run_cli(socket_path: &Path, args: &[&str]) -> std::process::Output {
     command.output().unwrap()
 }
 
-fn process_exists(pid: u32) -> bool {
-    let result = unsafe { libc::kill(pid as i32, 0) };
-    if result == 0 {
-        true
-    } else {
-        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    }
-}
-
 fn read_json_line(stream: UnixStream) -> Value {
     let mut reader = BufReader::new(stream);
     let mut response = String::new();
     reader.read_line(&mut response).unwrap();
     serde_json::from_str(&response).unwrap()
-}
-
-fn wait_for_pid_exit(pid: u32, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if !process_exists(pid) {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    false
 }
 
 // ---------------------------------------------------------------------------
@@ -250,12 +208,7 @@ fn session_attach_without_terminal_leaves_no_session() {
     let runtime_dir = base.join("runtime");
     register_runtime_dir(&runtime_dir);
     let name = "no-tty";
-    let app_dir = if cfg!(debug_assertions) {
-        "herdr-dev"
-    } else {
-        "herdr"
-    };
-    let session_dir = config_home.join(app_dir).join("sessions").join(name);
+    let session_dir = config_home.join(app_dir_name()).join("sessions").join(name);
     let run = |args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_herdr"));
         command
@@ -306,10 +259,8 @@ fn session_attach_without_terminal_leaves_no_session() {
     assert_eq!(before.stdout, after.stdout, "session inventory changed");
 }
 
-/// Running `herdr` with no server present starts a server
-/// and attaches as client.
 #[test]
-fn auto_detect_no_server_spawns_server_and_attaches() {
+fn auto_detect_missing_server_reports_how_to_start_one_without_creating_sockets() {
     let _lock = test_lock();
     let base = unique_test_dir();
     let config_home = base.join("config");
@@ -317,48 +268,30 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
     let api_socket = runtime_dir.join("herdr.sock");
     let client_socket = runtime_dir.join("herdr-client.sock");
 
-    // Ensure no server is running initially.
-    assert!(
-        !api_socket.exists(),
-        "api socket should not exist initially"
-    );
-    assert!(
-        !client_socket.exists(),
-        "client socket should not exist initially"
-    );
-
-    // Run `herdr` (no subcommand) — should auto-detect, spawn server, attach as client.
-    let herdr = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
-
-    // Wait for both sockets to appear (server was spawned).
-    wait_for_socket(&api_socket, Duration::from_secs(10));
-    wait_for_socket(&client_socket, Duration::from_secs(10));
-
-    // Verify the API socket responds to ping (server is running).
-    let response = ping_socket(&api_socket);
-    assert!(
-        response.contains("pong"),
-        "API socket should respond to ping: {response}"
-    );
-
-    // Verify the client socket accepts connections (server is listening on it).
-    let _stream = UnixStream::connect(&client_socket)
-        .expect("should connect to client socket (server is listening)");
-
-    // Verify the client process is running.
-    let client_pid = herdr.child.process_id().expect("client should have PID");
-    assert!(
-        process_exists(client_pid),
-        "client process should be running"
-    );
-
-    cleanup_spawned_herdr(herdr, base);
+    let mut client = spawn_herdr(&config_home, &runtime_dir, &api_socket, &[]);
+    let mut reader = client.master.try_clone_reader().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = client.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "client did not exit");
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.exit_code(), 1);
+    let mut output = String::new();
+    reader.read_to_string(&mut output).unwrap();
+    assert!(output.contains("no herdr server is running"), "{output}");
+    assert!(output.contains("start one with `herdr server`"), "{output}");
+    assert!(!api_socket.exists());
+    assert!(!client_socket.exists());
+    cleanup_spawned_herdr(client, base);
 }
 
 /// Running `herdr` with a server already running attaches
 /// as client directly (no second server).
 #[test]
-fn auto_detect_server_running_attaches_directly() {
+fn auto_detect_attaches_and_reattaches_to_existing_server_at_custom_socket() {
     let _lock = test_lock();
     let base = unique_test_dir();
     let config_home = base.join("config");
@@ -366,88 +299,28 @@ fn auto_detect_server_running_attaches_directly() {
     let api_socket = runtime_dir.join("herdr.sock");
     let client_socket = runtime_dir.join("herdr-client.sock");
 
-    // Start a server explicitly.
-    let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
-    wait_for_socket(&api_socket, Duration::from_secs(10));
-    wait_for_socket(&client_socket, Duration::from_secs(10));
-
-    let server_pid = server.child.process_id().expect("server should have PID");
-
-    // Verify server is running.
-    assert!(process_exists(server_pid), "server should be running");
-
-    // Run `herdr` (no subcommand) — should detect the running server and attach.
-    let client = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
-
-    // Wait a moment for the client to attach.
-    thread::sleep(Duration::from_millis(500));
-
-    // Verify the client is running.
-    let client_pid = client.child.process_id().expect("client should have PID");
-    assert!(
-        process_exists(client_pid),
-        "client process should be running"
-    );
-
-    // Verify the server is still the same one (no second server spawned).
-    assert!(
-        process_exists(server_pid),
-        "original server should still be running"
-    );
-
-    // Verify API still responds.
-    let response = ping_socket(&api_socket);
-    assert!(
-        response.contains("pong"),
-        "API should still respond to ping: {response}"
-    );
-
-    cleanup_spawned_herdr(client, PathBuf::from("/nonexistent"));
+    let mut server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let server_log = config_home.join(app_dir_name()).join("herdr-server.log");
+    for attempt in 1..=2 {
+        let mut client = spawn_herdr(&config_home, &runtime_dir, &api_socket, &[]);
+        assert!(
+            support::wait_until(Duration::from_secs(10), Duration::from_millis(25), || {
+                fs::read_to_string(&server_log)
+                    .unwrap_or_default()
+                    .matches("client connected")
+                    .count()
+                    >= attempt
+            }),
+            "server did not receive client {attempt}"
+        );
+        assert!(client.child.try_wait().unwrap().is_none());
+        assert!(server.child.try_wait().unwrap().is_none());
+        assert!(ping_socket(&api_socket).contains("pong"));
+        drop(client);
+        assert!(ping_socket(&api_socket).contains("pong"));
+        UnixStream::connect(&client_socket).expect("client socket should remain available");
+    }
     cleanup_spawned_herdr(server, base);
-}
-
-/// Socket path resolution is consistent between server and client.
-/// Both derive the client socket from the `HERDR_SOCKET_PATH` override,
-/// so overriding the API socket keeps both endpoints aligned.
-#[test]
-fn auto_detect_socket_path_consistency() {
-    let _lock = test_lock();
-    let base = unique_test_dir();
-    let config_home = base.join("config");
-    let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("herdr.sock");
-    let client_socket = runtime_dir.join("herdr-client.sock");
-
-    // Run `herdr` with custom socket paths.
-    let herdr = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
-
-    // Wait for both sockets to appear at the custom paths.
-    wait_for_socket(&api_socket, Duration::from_secs(10));
-    wait_for_socket(&client_socket, Duration::from_secs(10));
-
-    // Verify sockets exist at the specified paths.
-    assert!(
-        api_socket.exists(),
-        "API socket should exist at custom path"
-    );
-    assert!(
-        client_socket.exists(),
-        "client socket should exist at custom path"
-    );
-
-    // Verify API responds (server is using the custom API socket path).
-    let response = ping_socket(&api_socket);
-    assert!(
-        response.contains("pong"),
-        "API should respond at custom path: {response}"
-    );
-
-    // Verify client socket accepts connections (server is using the custom
-    // client socket path).
-    let _stream = UnixStream::connect(&client_socket)
-        .expect("should connect to client socket at custom path");
-
-    cleanup_spawned_herdr(herdr, base);
 }
 
 /// CLI subcommands work through the server's JSON API socket.
@@ -462,8 +335,6 @@ fn cli_subcommands_work_through_server() {
 
     // Start a server.
     let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
-    wait_for_socket(&api_socket, Duration::from_secs(10));
-    wait_for_socket(&client_socket, Duration::from_secs(10));
 
     // Test `herdr workspace list` through the server's API socket.
     let output = run_cli(&api_socket, &["workspace", "list"]);
@@ -495,74 +366,6 @@ fn cli_subcommands_work_through_server() {
     cleanup_spawned_herdr(server, base);
 }
 
-/// Verify that the server spawned by auto-detect
-/// persists after the client exits, and a new `herdr` can reattach.
-#[test]
-fn auto_detect_server_persists_and_reattaches() {
-    let _lock = test_lock();
-    let base = unique_test_dir();
-    let config_home = base.join("config");
-    let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("herdr.sock");
-    let client_socket = runtime_dir.join("herdr-client.sock");
-
-    // Run `herdr` — auto-detect spawns server + attaches client.
-    let mut client1 = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
-    wait_for_socket(&api_socket, Duration::from_secs(10));
-    wait_for_socket(&client_socket, Duration::from_secs(10));
-
-    // Verify API responds.
-    let response = ping_socket(&api_socket);
-    assert!(
-        response.contains("pong"),
-        "API should respond before client exit: {response}"
-    );
-
-    // Kill the first client.
-    let client1_pid = client1.child.process_id().expect("client1 should have PID");
-    let _ = client1.child.kill();
-    let _ = wait_for_pid_exit(client1_pid, Duration::from_secs(2));
-    drop(client1);
-
-    // Wait a moment for the server to process the disconnect.
-    thread::sleep(Duration::from_millis(500));
-
-    // Verify server is still running after client exit — the API should
-    // still respond because the server is a separate daemon process.
-    let response = ping_socket(&api_socket);
-    assert!(
-        response.contains("pong"),
-        "API should still respond after client exit (server persists): {response}"
-    );
-
-    // The client socket should still exist (server is still listening).
-    assert!(
-        client_socket.exists(),
-        "client socket should still exist after client exit"
-    );
-
-    // Run `herdr` again — should detect the running server and reattach.
-    let client2 = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
-    thread::sleep(Duration::from_millis(500));
-
-    // Verify the new client is running.
-    let client2_pid = client2.child.process_id().expect("client2 should have PID");
-    assert!(
-        process_exists(client2_pid),
-        "second client should be running"
-    );
-
-    // Verify API still responds (same server).
-    let response = ping_socket(&api_socket);
-    assert!(
-        response.contains("pong"),
-        "API should still respond after reattach: {response}"
-    );
-
-    cleanup_spawned_herdr(client2, PathBuf::from("/nonexistent"));
-    cleanup_test_base(&base);
-}
-
 /// Verify that the default API and client
 /// sockets live in the app config directory when no env override is set.
 #[test]
@@ -574,11 +377,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
 
     // Don't set HERDR_SOCKET_PATH or HERDR_CLIENT_SOCKET_PATH.
     // The default paths should come from the app config directory, not XDG_RUNTIME_DIR.
-    let app_dir_name = if cfg!(debug_assertions) {
-        "herdr-dev"
-    } else {
-        "herdr"
-    };
+    let app_dir_name = app_dir_name();
     let api_socket = config_home.join(app_dir_name).join("herdr.sock");
     let client_socket = config_home.join(app_dir_name).join("herdr-client.sock");
 
@@ -616,7 +415,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
     register_spawned_herdr_pid(child.process_id());
     drop(pair.slave);
     let server = SpawnedHerdr {
-        _master: pair.master,
+        master: pair.master,
         child,
     };
 
@@ -650,16 +449,9 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
     let api_socket = runtime_dir.join("herdr.sock");
     let client_socket = runtime_dir.join("herdr-client.sock");
 
-    let spawned = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
-    wait_for_socket(&api_socket, Duration::from_secs(10));
-    wait_for_socket(&client_socket, Duration::from_secs(10));
-
-    let app_dir_name = if cfg!(debug_assertions) {
-        "herdr-dev"
-    } else {
-        "herdr"
-    };
-    let log_dir = config_home.join(app_dir_name);
+    let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let client = spawn_herdr(&config_home, &runtime_dir, &api_socket, &[]);
+    let log_dir = config_home.join(app_dir_name());
     let client_log = log_dir.join("herdr-client.log");
     let server_log = log_dir.join("herdr-server.log");
     let monolith_log = log_dir.join("herdr.log");
@@ -681,7 +473,8 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
         "persistent client logs should not land in herdr.log: {monolith_content}"
     );
 
-    cleanup_spawned_herdr(spawned, base);
+    drop(client);
+    cleanup_spawned_herdr(server, base);
 }
 
 #[test]
@@ -694,8 +487,6 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
     let client_socket = runtime_dir.join("herdr-client.sock");
 
     let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
-    wait_for_socket(&api_socket, Duration::from_secs(10));
-    wait_for_socket(&client_socket, Duration::from_secs(10));
 
     let baseline = read_json_line({
         let mut stream = UnixStream::connect(&api_socket).unwrap();

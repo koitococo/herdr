@@ -1198,15 +1198,17 @@ fn install_shared_view_test_runtime(server: &mut HeadlessServer) -> crate::layou
     pane_id
 }
 
+type TestShellReceivers = (
+    std::sync::mpsc::Receiver<Vec<u8>>,
+    std::sync::mpsc::Receiver<Vec<u8>>,
+);
+
 fn connect_test_shell(
     server: &mut HeadlessServer,
     client_id: u64,
     surface_cols: u16,
     surface_rows: u16,
-) -> (
-    std::sync::mpsc::Receiver<Vec<u8>>,
-    std::sync::mpsc::Receiver<Vec<u8>>,
-) {
+) -> TestShellReceivers {
     let (writer, control, render) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
@@ -1229,13 +1231,7 @@ fn connect_test_shell(
     (control, render)
 }
 
-fn connect_matching_test_shell(
-    server: &mut HeadlessServer,
-    client_id: u64,
-) -> (
-    std::sync::mpsc::Receiver<Vec<u8>>,
-    std::sync::mpsc::Receiver<Vec<u8>>,
-) {
+fn connect_matching_test_shell(server: &mut HeadlessServer, client_id: u64) -> TestShellReceivers {
     connect_test_shell(server, client_id, 80, 23)
 }
 
@@ -2954,10 +2950,7 @@ struct ClientTabFocusRejectionFixture {
     server: HeadlessServer,
     event_hub: api::EventHub,
     target_tab_id: String,
-    _connections: Vec<(
-        std::sync::mpsc::Receiver<Vec<u8>>,
-        std::sync::mpsc::Receiver<Vec<u8>>,
-    )>,
+    _connections: Vec<TestShellReceivers>,
 }
 
 fn client_tab_focus_rejection_fixture() -> ClientTabFocusRejectionFixture {
@@ -3004,10 +2997,7 @@ struct TabCloseGuardFixture {
     event_hub: api::EventHub,
     parent_tab_id: String,
     base_dir: std::path::PathBuf,
-    _connections: Vec<(
-        std::sync::mpsc::Receiver<Vec<u8>>,
-        std::sync::mpsc::Receiver<Vec<u8>>,
-    )>,
+    _connections: Vec<TestShellReceivers>,
 }
 
 fn tab_close_guard_fixture() -> TabCloseGuardFixture {

@@ -4512,6 +4512,74 @@
           ],
           "type": "object"
         },
+        "WorkspaceRunCommand": {
+          "oneOf": [
+            {
+              "properties": {
+                "argv": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "argv",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "argv"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "script": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "shell",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "script"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "WorkspaceRunParams": {
+          "properties": {
+            "command": {
+              "$ref": "#/schemas/request/$defs/WorkspaceRunCommand"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "focus": {
+              "type": "boolean"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "cwd",
+            "focus",
+            "wait",
+            "command"
+          ],
+          "type": "object"
+        },
         "WorkspaceTarget": {
           "properties": {
             "workspace_id": {
@@ -4929,6 +4997,38 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/WorkspaceCreateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "workspace.run",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/WorkspaceRunParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "workspace.run_pinned",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/WorkspaceRunParams"
             }
           },
           "required": [
@@ -9253,6 +9353,24 @@
                 "workspace",
                 "tab",
                 "root_pane"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "exit_code": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": {
+                  "const": "workspace_run_exited",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "exit_code"
               ],
               "type": "object"
             },

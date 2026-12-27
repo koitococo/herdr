@@ -356,8 +356,9 @@ pub(crate) fn decode(data: &str) -> Result<ScrollPatch, String> {
     if bytes.len() < header {
         return Err("surface scroll is truncated".into());
     }
-    let scrolls = bytes[1..header]
-        .chunks_exact(SCROLL_BYTES)
+    let (chunks, _) = bytes[1..header].as_chunks::<SCROLL_BYTES>();
+    let scrolls = chunks
+        .iter()
         .map(|chunk| {
             let value = |at: usize| u16::from_le_bytes([chunk[at], chunk[at + 1]]);
             SurfaceScroll {
