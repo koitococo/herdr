@@ -10,6 +10,7 @@
   git,
   cctools ? null,
   xcbuild ? null,
+  macosSupport ? false,
 }:
 
 let
@@ -59,6 +60,8 @@ rustPlatform.buildRustPackage {
     lockFile = ../Cargo.lock;
   };
 
+  buildFeatures = lib.optional (macosSupport && stdenv.hostPlatform.isDarwin) "macos-support";
+
   nativeBuildInputs = [
     git
     pkg-config
@@ -86,6 +89,6 @@ rustPlatform.buildRustPackage {
     homepage = "https://herdr.dev";
     license = lib.licenses.asl20;
     mainProgram = "herdr";
-    platforms = lib.platforms.linux ++ lib.platforms.darwin;
+    platforms = lib.platforms.linux ++ lib.optionals macosSupport lib.platforms.darwin;
   };
 }

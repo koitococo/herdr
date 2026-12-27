@@ -71,8 +71,10 @@ if you are an ai agent helping with this repository, read [`AGENTS.md`](./AGENTS
 
 ## development
 
+This fork targets Linux by default. To build a port, pass `--features macos-support` on macOS or `--features windows-support` on Windows. For native `just check`, set `HERDR_CI_FEATURES` to the corresponding feature. Windows cross-lint is separate: run `just windows-lint` with the Windows SDK configured.
+
 ```bash
-git clone https://github.com/herdrdev/herdr
+git clone https://github.com/koitococo/herdr
 cd herdr
 cargo build --release
 

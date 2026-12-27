@@ -5,6 +5,12 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [master, windows]
+  workflow_dispatch:
+    inputs:
+      include_ports:
+        description: Also check macOS and Windows
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +34,7 @@ concurrency:
 
 jobs:
   conventional-commits:
-    if: github.event_name != 'push' || github.ref_name == 'master'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == 'master')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -53,15 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            kind: unix
-            nextest_filter: all()
-          - os: macos-latest
-            kind: unix
-            nextest_filter: not binary(live_handoff)
-          - os: windows-2022
-            kind: windows
+        os: ${{ fromJSON(inputs.include_ports && '["ubuntu-latest","macos-latest","windows-2022"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -71,14 +69,14 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        if: matrix.kind == 'unix'
+        if: runner.os != 'Windows'
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # v1
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
           components: rustfmt,clippy
 
       - name: Install Rust
-        if: matrix.kind == 'windows'
+        if: runner.os == 'Windows'
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # v1
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
@@ -112,7 +110,7 @@ jobs:
 
       # Zig's C-header cache keys include the compiler installation path.
       - name: Stabilize Zig installation path on Unix
-        if: matrix.kind == 'unix'
+        if: runner.os != 'Windows'
         env:
           ZIG_RESTORED: ${{ steps.zig-compiler.outputs.cache-hit }}
         run: |
@@ -124,7 +122,7 @@ jobs:
           echo "ZIG=$stable_zig/zig" >> "$GITHUB_ENV"
 
       - name: Stabilize Zig installation path on Windows
-        if: matrix.kind == 'windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         env:
           ZIG_RESTORED: ${{ steps.zig-compiler.outputs.cache-hit }}
@@ -174,11 +172,13 @@ jobs:
 
       - name: Run Linux tests
         if: runner.os == 'Linux'
-        run: CARGO_INCREMENTAL=1 just ci-tests '${{ matrix.nextest_filter }}'
+        run: CARGO_INCREMENTAL=1 just ci-tests 'all()'
 
       - name: Run macOS checks
         if: runner.os == 'macOS'
-        run: CARGO_INCREMENTAL=1 just ci '${{ matrix.nextest_filter }}'
+        env:
+          HERDR_CI_FEATURES: macos-support
+        run: CARGO_INCREMENTAL=1 just ci 'not binary(live_handoff)'
 
       - name: Check scalar libghostty with runtime safety
         if: runner.os == 'Linux'
@@ -188,14 +188,16 @@ jobs:
         run: CARGO_INCREMENTAL=1 cargo nextest run --locked -E 'package(ghostty-vt) | test(ghostty)' --status-level fail --final-status-level fail --failure-output final --success-output never
 
       - name: Run Windows checks
-        if: matrix.kind == 'windows'
+        if: runner.os == 'Windows'
+        env:
+          HERDR_CI_FEATURES: windows-support
         shell: pwsh
         run: |
           $env:CARGO_INCREMENTAL = "1"
           just check
 
       - name: Smoke ConPTY pane
-        if: matrix.kind == 'windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -219,6 +221,7 @@ jobs:
 
   windows-conpty-package:
     name: Windows ConPTY package
+    if: inputs.include_ports
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
@@ -275,7 +278,7 @@ jobs:
           save-if: ${{ env.SAVE_CACHES }}
 
       - name: Build Herdr
-        run: cargo build --locked --target x86_64-pc-windows-msvc
+        run: cargo build --locked --features windows-support --target x86_64-pc-windows-msvc
 
       - name: Save Zig build cache
         if: env.SAVE_CACHES == 'true'

@@ -66,7 +66,7 @@ def setup(accept_license: bool) -> None:
         [os.environ.get("ZIG", "zig"), "libc", "-target", "x86_64-windows-msvc", str(config)],
         check=True,
     )
-    print(f"Windows SDK configured at {config}. Run `just windows-lint` or `just check`.")
+    print(f"Windows SDK configured at {config}. Run `just windows-lint`.")
 
 
 def lint() -> None:
@@ -81,6 +81,8 @@ def lint() -> None:
             "herdr",
             "--tests",
             "--locked",
+            "--features",
+            "windows-support",
             "--target",
             TARGET,
             "--",

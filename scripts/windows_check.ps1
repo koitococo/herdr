@@ -29,19 +29,17 @@ function Invoke-CargoWithZigCacheRecovery {
     Invoke-Checked cargo $Arguments
 }
 
+$features = @()
+if ($env:HERDR_CI_FEATURES -ceq "windows-support") {
+    $features = @("--features", "windows-support")
+}
+
 Invoke-Checked cargo @("fmt", "--check")
-Invoke-CargoWithZigCacheRecovery @(
-    "clippy",
-    "--all-targets",
-    "--locked",
-    "--",
-    "-D",
-    "warnings"
-)
+Invoke-CargoWithZigCacheRecovery (@("clippy", "--all-targets", "--locked") + $features + @("--", "-D", "warnings"))
 
 if ($Mode -eq "lint") {
     return
 }
 
 Invoke-Checked just @("test")
-Invoke-Checked cargo @("build", "--locked")
+Invoke-Checked cargo (@("build", "--locked") + $features)
