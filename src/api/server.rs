@@ -37,7 +37,28 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 #[cfg(unix)]
 struct ActivatedListener {
     socket: std::os::unix::net::UnixListener,
-    accepting: std::sync::Mutex<bool>,
+    state: std::sync::Mutex<ListenerState>,
+}
+
+#[cfg(unix)]
+struct ListenerState {
+    accepting: bool,
+    connections: usize,
+    idle_since: Instant,
+}
+
+#[cfg(unix)]
+struct ActivatedConnection(Arc<ActivatedListener>);
+
+#[cfg(unix)]
+impl Drop for ActivatedConnection {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().expect("listener gate poisoned");
+        state.connections -= 1;
+        if state.connections == 0 {
+            state.idle_since = Instant::now();
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -50,14 +71,17 @@ impl ActivatedListener {
             if let Err(err) = crate::platform::poll_fd_readable(self.socket.as_raw_fd(), -1) {
                 return Some(Err(err));
             }
-            let accepting = self.accepting.lock().expect("listener gate poisoned");
-            if !*accepting {
-                drop(accepting);
+            let mut state = self.state.lock().expect("listener gate poisoned");
+            if !state.accepting {
+                drop(state);
                 std::thread::park();
                 continue;
             }
             match self.socket.accept() {
-                Ok((stream, _)) => return Some(Ok(LocalStream::UdSocket(stream.into()))),
+                Ok((stream, _)) => {
+                    state.connections += 1;
+                    return Some(Ok(LocalStream::UdSocket(stream.into())));
+                }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
                 Err(err) => return Some(Err(err)),
             }
@@ -94,9 +118,20 @@ impl ServerHandle {
     }
 
     #[cfg(unix)]
+    pub(crate) fn idle_since(&self) -> Option<Instant> {
+        let listener = self.activated.as_ref()?;
+        let state = listener.state.lock().expect("listener gate poisoned");
+        (state.connections == 0).then_some(state.idle_since)
+    }
+
+    #[cfg(unix)]
     pub(crate) fn set_accepting(&self, enabled: bool) {
         if let Some(listener) = &self.activated {
-            *listener.accepting.lock().expect("listener gate poisoned") = enabled;
+            listener
+                .state
+                .lock()
+                .expect("listener gate poisoned")
+                .accepting = enabled;
             if enabled {
                 self._thread.thread().unpark();
             }
@@ -192,7 +227,11 @@ fn start_server_inner(
         let crate::ipc::LocalListener::UdSocket(socket) = &listener;
         Some(Arc::new(ActivatedListener {
             socket: socket.inner().try_clone()?,
-            accepting: std::sync::Mutex::new(false),
+            state: std::sync::Mutex::new(ListenerState {
+                accepting: false,
+                connections: 0,
+                idle_since: Instant::now(),
+            }),
         }))
     } else {
         None
@@ -212,6 +251,9 @@ fn start_server_inner(
             &listener_running,
             ACCEPT_ERROR_BACKOFF,
             |stream| {
+                // Balance the count taken under the accept gate even if spawning fails.
+                #[cfg(unix)]
+                let connection = activation.clone().map(ActivatedConnection);
                 let api_tx = api_tx.clone();
                 let event_hub = event_hub.clone();
                 let capabilities = capabilities.clone();
@@ -220,6 +262,8 @@ fn start_server_inner(
                 #[cfg(unix)]
                 let ssh_agents = ssh_agents.clone();
                 spawn_connection_handler(move || {
+                    #[cfg(unix)]
+                    let _connection = connection;
                     if let Err(err) = handle_connection_with_stop(
                         stream,
                         &api_tx,

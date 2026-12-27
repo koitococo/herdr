@@ -2,6 +2,84 @@ use super::*;
 
 const LIVE_HANDOFF_RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(6);
 
+#[derive(Default)]
+pub(super) enum Activation {
+    #[default]
+    Standalone,
+    Waiting(Instant),
+    Populated,
+    Exiting,
+}
+
+impl Activation {
+    pub(super) fn new(_api: Option<&api::ServerHandle>) -> Self {
+        #[cfg(unix)]
+        let activated = _api
+            .and_then(api::ServerHandle::inherited_listener)
+            .is_some();
+        #[cfg(not(unix))]
+        let activated = false;
+        if activated {
+            Self::Waiting(Instant::now())
+        } else {
+            Self::Standalone
+        }
+    }
+
+    fn shutdown_message(&self) -> ServerMessage {
+        let reason = match self {
+            Self::Exiting => "detached",
+            _ => "server is shutting down",
+        };
+        ServerMessage::ServerShutdown {
+            reason: Some(reason.to_owned()),
+        }
+    }
+}
+
+impl HeadlessServer {
+    pub(super) fn observe_workspaces(&mut self) {
+        if matches!(self.activation, Activation::Waiting(_))
+            && !self.app.state.workspaces.is_empty()
+        {
+            self.activation = Activation::Populated;
+        }
+    }
+
+    // Only the first shell attach may seed an activated session. Never replace
+    // the last space between its removal and the loop's shutdown check.
+    pub(super) fn ensure_default_workspace(&mut self) -> bool {
+        if matches!(self.activation, Activation::Populated) {
+            return false;
+        }
+        let created = self.app.ensure_default_workspace();
+        self.observe_workspaces();
+        created
+    }
+
+    pub(super) fn activation_expired(&mut self, now: Instant) -> bool {
+        match &mut self.activation {
+            Activation::Populated => self.app.state.workspaces.is_empty(),
+            Activation::Waiting(last_client) => {
+                if !self.clients.is_empty() || !self.app.state.workspaces.is_empty() {
+                    *last_client = now;
+                    return false;
+                }
+                #[cfg(unix)]
+                if let Some(idle) = self
+                    .api_server
+                    .as_ref()
+                    .and_then(api::ServerHandle::idle_since)
+                {
+                    return now.duration_since(idle.max(*last_client)) >= Duration::from_secs(30);
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
 pub(super) fn wait_for_live_handoff_response_write(
     response_write_complete: Option<std::sync::mpsc::Receiver<()>>,
 ) {
@@ -339,6 +417,13 @@ impl HeadlessServer {
         }
         let reason = if self.host_shutdown_requested.load(Ordering::Acquire) {
             ShutdownReason::HostShutdown
+        } else if matches!(self.activation, Activation::Exiting) {
+            // Leave new API connections queued for the next activation.
+            #[cfg(unix)]
+            if let Some(api) = &self.api_server {
+                api.set_accepting(false);
+            }
+            ShutdownReason::EmptySession
         } else {
             self.server_stop
                 .take_reason()
@@ -348,10 +433,7 @@ impl HeadlessServer {
         self.shutting_down = true;
 
         // Clear client-local host graphics, then send ServerShutdown to all connected clients.
-        let shutdown_msg = ServerMessage::ServerShutdown {
-            reason: Some("server is shutting down".to_owned()),
-        };
-        self.send_to_all_clients(shutdown_msg);
+        self.send_to_all_clients(self.activation.shutdown_message());
 
         // Give client writer threads a moment to flush the shutdown message.
         // A short sleep ensures the message is written to the socket before
@@ -371,10 +453,7 @@ impl HeadlessServer {
 
         // Send ServerShutdown to all remaining clients.
         if !self.clients.is_empty() {
-            let shutdown_msg = ServerMessage::ServerShutdown {
-                reason: Some("server is shutting down".to_owned()),
-            };
-            self.send_to_all_clients(shutdown_msg);
+            self.send_to_all_clients(self.activation.shutdown_message());
 
             // Give writer threads a moment to flush before closing.
             std::thread::sleep(Duration::from_millis(50));

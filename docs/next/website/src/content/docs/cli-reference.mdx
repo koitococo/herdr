@@ -154,6 +154,8 @@ herdr
 
 For API-only activation, remove the second `ListenStream` before enabling the socket. Herdr then creates the TUI socket after startup. If you customize the API path, use the same absolute path for the first `ListenStream`, `--systemd-socket`, and `HERDR_SOCKET_PATH` in the service and clients. Do not combine `--systemd-socket` with `--session`.
 
+With socket activation, closing the last Space or exiting its last shell detaches local clients and stops the server instead of creating a replacement Space. If the server starts empty and no Space is created, it stops after 30 seconds without API or TUI connections. The next connection to a systemd-managed socket starts the server again.
+
 To upgrade a running service, replace `~/.local/bin/herdr` with the new binary, then run:
 
 ```sh

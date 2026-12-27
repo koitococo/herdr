@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use serde_json::{json, Value};
+
 const TIMEOUT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(25);
 const HERDR: &str = env!("CARGO_BIN_EXE_herdr");
@@ -45,9 +47,9 @@ fn isolated_command(program: &str, base: &Path) -> Command {
     cmd
 }
 
-fn activate(base: PathBuf, api: &Path, listeners: &[UnixListener], rollback: bool) -> Server {
+fn activate(base: &Path, api: &Path, listeners: &[UnixListener], rollback: bool) -> Child {
     // exec preserves the shell PID, avoiding non-async-signal-safe setenv after fork.
-    let mut cmd = isolated_command("/bin/sh", &base);
+    let mut cmd = isolated_command("/bin/sh", base);
     cmd.args(["-c", "export LISTEN_PID=$$; exec \"$@\"", "activate", HERDR])
         .args(["server", "--systemd-socket"])
         .arg(api)
@@ -75,22 +77,26 @@ fn activate(base: PathBuf, api: &Path, listeners: &[UnixListener], rollback: boo
             Ok(())
         });
     }
-    let child = cmd.spawn().unwrap();
-    Server { base, child }
+    cmd.spawn().unwrap()
 }
 
-fn request(api: &Path, method: &str) {
+fn request(api: &Path, method: &str) -> Value {
+    request_with_params(api, method, json!({}))
+}
+
+fn request_with_params(api: &Path, method: &str, params: Value) -> Value {
     let mut stream = UnixStream::connect(api).unwrap();
     stream.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let request = serde_json::json!({"id":"activation", "method":method, "params":{}});
+    let request = json!({"id":"activation", "method":method, "params":params});
     writeln!(stream, "{request}").unwrap();
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
-    let response: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let response: Value = serde_json::from_str(&line).unwrap();
     assert!(response.get("result").is_some(), "{method}: {response}");
+    response["result"].clone()
 }
 
-fn check_client(client: &Path) {
+fn check_client(client: &Path) -> UnixStream {
     let mut stream = UnixStream::connect(client).unwrap();
     stream.set_read_timeout(Some(TIMEOUT)).unwrap();
     let generation = support::CURRENT_ENDPOINT_PROTOCOL_GENERATION;
@@ -98,15 +104,19 @@ fn check_client(client: &Path) {
         support::client_shell_handshake(&mut stream, generation, 80, 24).unwrap(),
         (generation, None)
     );
+    stream
 }
 
 fn inode(path: &Path) -> u64 {
     fs::metadata(path).unwrap().ino()
 }
 
-fn exercise_activation(inherit_client: bool, rollback: bool) {
+fn bind_sockets(
+    case: &str,
+    inherit_client: bool,
+) -> (PathBuf, PathBuf, PathBuf, Vec<UnixListener>) {
     let base = PathBuf::from(format!(
-        "/tmp/hsa-{}-{inherit_client}-{rollback}",
+        "/tmp/hsa-{}-{case}-{inherit_client}",
         std::process::id()
     ));
     fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
@@ -115,12 +125,26 @@ fn exercise_activation(inherit_client: bool, rollback: bool) {
     let api = runtime.join("custom.sock");
     let client = runtime.join("custom-client.sock");
     let mut listeners = vec![UnixListener::bind(&api).unwrap()];
-    let api_inode = inode(&api);
     if inherit_client {
         listeners.push(UnixListener::bind(&client).unwrap());
     }
+    (base, api, client, listeners)
+}
+
+fn wait_for_clean_exit(child: &mut Child) {
+    assert!(support::wait_until(TIMEOUT, POLL, || {
+        child.try_wait().unwrap().is_some()
+    }));
+    assert!(child.wait().unwrap().success());
+}
+
+fn exercise_activation(inherit_client: bool, rollback: bool) {
+    let case = if rollback { "rollback" } else { "handoff" };
+    let (base, api, client, listeners) = bind_sockets(case, inherit_client);
+    let api_inode = inode(&api);
     let inherited_inode = inherit_client.then(|| inode(&client));
-    let mut server = activate(base, &api, &listeners, rollback);
+    let child = activate(&base, &api, &listeners, rollback);
+    let mut server = Server { base, child };
     // A connect alone can succeed with nobody accepting the inherited socket.
     request(&api, "ping");
     check_client(&client);
@@ -140,10 +164,7 @@ fn exercise_activation(inherit_client: bool, rollback: bool) {
         assert!(String::from_utf8_lossy(&output.stderr).contains("\"error\""));
         assert!(server.child.try_wait().unwrap().is_none());
     } else {
-        assert!(support::wait_until(TIMEOUT, POLL, || {
-            server.child.try_wait().unwrap().is_some()
-        }));
-        assert!(server.child.wait().unwrap().success());
+        wait_for_clean_exit(&mut server.child);
     }
     request(&api, "ping");
     check_client(&client);
@@ -178,4 +199,79 @@ fn handoff_preserves_both_activated_sockets() {
 #[test]
 fn failed_import_resumes_activated_api_and_owned_client() {
     exercise_activation(false, true);
+}
+
+fn exercise_last_workspace_close(inherit_client: bool) {
+    let (base, api, client, listeners) = bind_sockets("close", inherit_client);
+    let api_inode = inode(&api);
+    let client_inode = inherit_client.then(|| inode(&client));
+    let child = activate(&base, &api, &listeners, false);
+    let mut server = Server { base, child };
+    let create = || {
+        let result = request_with_params(
+            &api,
+            "workspace.create",
+            json!({"cwd": server.base, "focus": true}),
+        );
+        result["workspace"]["workspace_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let close = |id: &str| {
+        let result = request_with_params(&api, "workspace.close", json!({"workspace_id": id}));
+        assert_eq!(result["type"], "ok");
+    };
+    let first = create();
+    let second = create();
+    close(&first);
+    let listed = request(&api, "workspace.list");
+    let remaining = listed["workspaces"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["workspace_id"], second);
+    let mut shell = inherit_client.then(|| check_client(&client));
+    if let Some(stream) = &mut shell {
+        support::wait_for_client_shell_bootstrap(stream, TIMEOUT).unwrap();
+    }
+
+    close(&second);
+    if let Some(mut stream) = shell {
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        loop {
+            let (variant, payload) = support::read_server_message(&mut stream).unwrap();
+            if variant == support::SERVER_MESSAGE_SERVER_SHUTDOWN {
+                let (reason, _) = bincode::decode_from_slice::<Option<String>, _>(
+                    &payload,
+                    bincode::config::standard(),
+                )
+                .unwrap();
+                assert_eq!(reason.as_deref(), Some("detached"));
+                break;
+            }
+        }
+    }
+    wait_for_clean_exit(&mut server.child);
+    assert_eq!(inode(&api), api_inode);
+    if let Some(original) = client_inode {
+        assert_eq!(inode(&client), original);
+    } else {
+        assert!(!client.exists());
+    }
+
+    // Reuse both the manager's descriptors and the previous session's state.
+    server.child = activate(&server.base, &api, &listeners, false);
+    assert_eq!(request(&api, "workspace.list")["workspaces"], json!([]));
+    check_client(&client);
+    request(&api, "server.stop");
+    wait_for_clean_exit(&mut server.child);
+}
+
+#[test]
+fn last_workspace_close_reactivates_empty_with_owned_client() {
+    exercise_last_workspace_close(false);
+}
+
+#[test]
+fn last_workspace_close_reactivates_empty_with_inherited_client() {
+    exercise_last_workspace_close(true);
 }

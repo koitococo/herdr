@@ -150,6 +150,8 @@ herdr
 
 如果只允许 API 连接触发启动，请在启用套接字前删除第二条 `ListenStream`。Herdr 会在启动后自行创建 TUI 套接字。如果自定义 API 路径，请让第一条 `ListenStream`、`--systemd-socket` 以及服务和客户端的 `HERDR_SOCKET_PATH` 使用同一绝对路径。`--systemd-socket` 不能与 `--session` 同时使用。
 
+启用套接字激活后，关闭最后一个 Space 或退出其中最后一个 shell 时，本地客户端会断开连接，服务器随即退出，不再自动创建新 Space。如果服务器启动后一直没有 Space，且连续 30 秒没有 API 或 TUI 连接，服务器也会退出。下次连接 systemd 管理的套接字时，服务器会重新启动。
+
 升级正在运行的服务时，先用新版二进制文件替换 `~/.local/bin/herdr`，再执行：
 
 ```sh

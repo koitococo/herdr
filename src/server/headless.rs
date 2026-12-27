@@ -197,6 +197,7 @@ pub struct HeadlessServer {
     // Kept on every platform so dropping HeadlessServer owns API server shutdown.
     #[cfg_attr(windows, allow(dead_code))]
     api_server: Option<api::ServerHandle>,
+    activation: lifecycle::Activation,
     #[cfg(unix)]
     client_listener: LocalListener,
     client_socket_path: PathBuf,
@@ -349,11 +350,13 @@ impl HeadlessServer {
             server_config_diagnostic_summaries(config_diagnostics);
         #[cfg(not(unix))]
         let _ = api_tx;
+        let activation = lifecycle::Activation::new(api_server.as_ref());
         Ok(Self {
             app,
             #[cfg(unix)]
             api_tx,
             api_server,
+            activation,
             #[cfg(unix)]
             client_listener: listener,
             client_socket_path: client_path,
@@ -459,6 +462,7 @@ impl HeadlessServer {
                 self.initiate_shutdown();
                 continue;
             }
+            self.observe_workspaces();
 
             // 1. Check the coalesced render signal from PTY readers and generic runtime work.
             if self.app.render_dirty.is_pending() {
@@ -525,7 +529,12 @@ impl HeadlessServer {
                 needs_graphics_render = false;
             }
 
-            if latest_shell_client(&self.clients).is_some() && self.app.ensure_default_workspace() {
+            if self.activation_expired(now) {
+                self.activation = lifecycle::Activation::Exiting;
+                self.initiate_shutdown();
+                continue;
+            }
+            if latest_shell_client(&self.clients).is_some() && self.ensure_default_workspace() {
                 needs_render = true;
                 needs_full_render = true;
                 needs_graphics_render = false;
@@ -1941,7 +1950,7 @@ impl HeadlessServer {
                     render_encoding = ?protocol::RenderEncoding::SemanticFrame,
                     "client connected"
                 );
-                self.app.ensure_default_workspace();
+                self.ensure_default_workspace();
                 let first_app_client = self.app_client_count() == 0;
                 let last_activity = self.allocate_activity_stamp();
                 let observed = crate::kitty_graphics::HostCellSize {
@@ -3035,6 +3044,7 @@ impl HeadlessServer {
             self.sync_foreground_client_state();
             self.app
                 .handle_workspace_run(msg.request.id, params, pin, msg.respond_to);
+            self.observe_workspaces();
             return changed;
         }
 
@@ -3322,8 +3332,9 @@ impl HeadlessServer {
             }
         }
 
+        self.observe_workspaces();
         if !skip_default_workspace && latest_shell_client(&self.clients).is_some() {
-            changed |= self.app.ensure_default_workspace();
+            changed |= self.ensure_default_workspace();
         }
 
         changed
