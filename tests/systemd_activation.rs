@@ -275,3 +275,148 @@ fn last_workspace_close_reactivates_empty_with_owned_client() {
 fn last_workspace_close_reactivates_empty_with_inherited_client() {
     exercise_last_workspace_close(true);
 }
+
+struct UserUnit {
+    base: PathBuf,
+    name: String,
+}
+
+impl UserUnit {
+    fn property(&self, property: &str) -> String {
+        let output = Command::new("systemctl")
+            .args(["--user", "show", "--value", "-p", property])
+            .arg(format!("{}.service", self.name))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn wait_for_main(&self, previous: u32) -> u32 {
+        let mut pid = 0;
+        assert!(support::wait_until(TIMEOUT, POLL, || {
+            pid = self.property("MainPID").parse().unwrap();
+            pid != 0 && pid != previous && self.property("ActiveState") == "active"
+        }));
+        assert_eq!(
+            fs::read_link(format!("/proc/{pid}/exe")).unwrap(),
+            fs::canonicalize(HERDR).unwrap()
+        );
+        pid
+    }
+}
+
+impl Drop for UserUnit {
+    fn drop(&mut self) {
+        let _ = Command::new("systemctl")
+            .args(["--user", "stop"])
+            .arg(format!("{}.socket", self.name))
+            .arg(format!("{}.service", self.name))
+            .status();
+        support::cleanup_test_base(&self.base);
+    }
+}
+
+#[test]
+#[ignore = "requires a running systemd user manager; creates transient socket and service units"]
+fn user_systemd_tracks_two_handoffs_and_reactivates_after_last_workspace_close() {
+    let uuid = fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap();
+    let name = format!("herdr-test-{}", uuid.trim());
+    let base = PathBuf::from("/tmp").join(&name);
+    fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
+    let unit = UserUnit { base, name };
+    let runtime = unit.base.join("runtime");
+    fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
+    let api = runtime.join("custom.sock");
+    let client = runtime.join("custom-client.sock");
+
+    // Leave a helper in the service cgroup without retaining either listener.
+    // Exec in place so LISTEN_PID and the manager's initial MainPID remain valid.
+    let wrapper = unit.base.join("activate.sh");
+    fs::write(
+        &wrapper,
+        r#"set -eu
+cd "$1"
+/bin/sleep 300 3>&- 4>&- &
+echo "$!" > helper.pid
+exec /usr/bin/env -i PATH=/usr/bin:/bin SHELL=/bin/sh HOME="$1" \
+    XDG_CONFIG_HOME="$1/config" XDG_DATA_HOME="$1/data" XDG_STATE_HOME="$1/state" \
+    XDG_CACHE_HOME="$1/cache" XDG_RUNTIME_DIR="$1/runtime" \
+    HERDR_SOCKET_PATH="$3" HERDR_CLIENT_SOCKET_PATH="$4" \
+    LISTEN_PID="$LISTEN_PID" LISTEN_FDS="$LISTEN_FDS" NOTIFY_SOCKET="$NOTIFY_SOCKET" \
+    "$2" server --systemd-socket "$3"
+"#,
+    )
+    .unwrap();
+    let output = Command::new("systemd-run")
+        .args(["--user", "--unit", &unit.name])
+        .arg(format!("--socket-property=ListenStream={}", api.display()))
+        .arg(format!(
+            "--socket-property=ListenStream={}",
+            client.display()
+        ))
+        .args([
+            "--socket-property=SocketMode=0600",
+            "--property=Type=notify",
+            "--property=NotifyAccess=main",
+            "--property=ExitType=main",
+            "--property=Restart=no",
+            "--property=KillMode=control-group",
+            "--property=TimeoutStopSec=5s",
+            "/bin/sh",
+        ])
+        .arg(wrapper)
+        .arg(&unit.base)
+        .arg(HERDR)
+        .arg(&api)
+        .arg(&client)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let sockets = (inode(&api), inode(&client));
+    let created = request_with_params(&api, "workspace.create", json!({"cwd": unit.base}));
+    let id = created["workspace"]["workspace_id"].as_str().unwrap();
+    check_client(&client);
+    let mut pid = unit.wait_for_main(0);
+    let invocation = unit.property("InvocationID");
+    assert!(!invocation.is_empty());
+    let helper = fs::read_to_string(unit.base.join("helper.pid")).unwrap();
+    let helper = PathBuf::from(format!("/proc/{}", helper.trim()));
+    let handoff = |exe: &Path| {
+        isolated_command(HERDR, &unit.base)
+            .env("HERDR_SOCKET_PATH", &api)
+            .env("HERDR_CLIENT_SOCKET_PATH", &client)
+            .args(["server", "live-handoff", "--import-exe"])
+            .arg(exe)
+            .output()
+            .unwrap()
+    };
+    let failed = handoff(&unit.base.join("missing-binary"));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("handoff_failed"));
+    assert_eq!(unit.property("MainPID"), pid.to_string());
+    check_client(&client);
+    for _ in 0..2 {
+        let output = handoff(Path::new(HERDR));
+        assert!(output.status.success(), "{output:?}");
+        pid = unit.wait_for_main(pid);
+        assert_eq!(unit.property("InvocationID"), invocation);
+        assert_eq!(
+            request(&api, "workspace.list")["workspaces"][0]["workspace_id"],
+            id
+        );
+        check_client(&client);
+        assert_eq!((inode(&api), inode(&client)), sockets);
+    }
+
+    assert!(helper.exists());
+    let closed = request_with_params(&api, "workspace.close", json!({"workspace_id": id}));
+    assert_eq!(closed["type"], "ok");
+    assert!(support::wait_until(TIMEOUT, POLL, || {
+        !helper.exists() && unit.property("ActiveState") == "inactive"
+    }));
+    assert_eq!(request(&api, "workspace.list")["workspaces"], json!([]));
+    unit.wait_for_main(pid);
+    assert_ne!(unit.property("InvocationID"), invocation);
+    check_client(&client);
+    assert_eq!((inode(&api), inode(&client)), sockets);
+}

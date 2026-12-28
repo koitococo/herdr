@@ -101,6 +101,9 @@ pub fn run_server(systemd_socket: bool) -> io::Result<()> {
         if let Some(api) = &server.api_server {
             api.set_accepting(true);
         }
+        if systemd_socket {
+            crate::platform::systemd_ready()?;
+        }
 
         info!(
             api_socket = %api::socket_path().display(),

@@ -1,10 +1,16 @@
 use std::{
-    env, io,
+    env,
+    io::{self, Read},
     os::{
-        fd::{FromRawFd, RawFd},
-        unix::net::UnixListener,
+        fd::{AsRawFd, FromRawFd, RawFd},
+        linux::net::SocketAddrExt,
+        unix::{
+            ffi::OsStrExt,
+            net::{SocketAddr, UnixDatagram, UnixListener, UnixStream},
+        },
     },
     path::Path,
+    time::Duration,
 };
 
 use crate::ipc::LocalListener;
@@ -13,6 +19,87 @@ const SD_LISTEN_FDS_START: RawFd = 3;
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+const NOTIFY_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn notify_socket() -> io::Result<Option<UnixDatagram>> {
+    let Some(name) = env::var_os("NOTIFY_SOCKET") else {
+        return Ok(None);
+    };
+    let address = match name.as_bytes() {
+        [b'@', abstract_name @ ..] => SocketAddr::from_abstract_name(abstract_name)?,
+        [b'/', ..] => SocketAddr::from_pathname(&name)?,
+        _ => return Err(invalid("invalid systemd NOTIFY_SOCKET address")),
+    };
+    let socket = UnixDatagram::unbound()?;
+    socket.set_write_timeout(Some(NOTIFY_TIMEOUT))?;
+    socket.connect_addr(&address)?;
+    Ok(Some(socket))
+}
+
+pub(crate) fn systemd_ready() -> io::Result<()> {
+    if let Some(socket) = notify_socket()? {
+        socket.send(b"READY=1")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn systemd_main_pid(pid: u32) -> io::Result<()> {
+    let Some(socket) = notify_socket()? else {
+        return Ok(());
+    };
+    let (mut reader, writer) = UnixStream::pair()?;
+    reader.set_read_timeout(Some(NOTIFY_TIMEOUT))?;
+    socket.send(format!("MAINPID={pid}").as_bytes())?;
+
+    // BARRIER must be a separate datagram. The manager closes the passed fd
+    // after processing earlier notifications, so the old main process can exit.
+    // EOF confirms processing, not whether the manager accepted the new PID.
+    send_barrier(&socket, &writer)?;
+    drop(writer);
+    match reader.read(&mut [0]) {
+        Ok(0) => Ok(()),
+        Ok(_) => Err(io::Error::other("unexpected systemd barrier data")),
+        Err(err) if err.kind() == io::ErrorKind::WouldBlock => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "systemd notification barrier timed out",
+        )),
+        Err(err) => Err(err),
+    }
+}
+
+fn send_barrier(socket: &UnixDatagram, writer: &UnixStream) -> io::Result<()> {
+    let mut payload = *b"BARRIER=1";
+    let mut iov = libc::iovec {
+        iov_base: payload.as_mut_ptr().cast(),
+        iov_len: payload.len(),
+    };
+    let fd_size = std::mem::size_of::<RawFd>() as u32;
+    // SAFETY: zero initializes unused msghdr fields. The cmsghdr array provides
+    // aligned storage for one header and a padded fd, checked before writing.
+    // All buffers and both descriptors live through the synchronous sendmsg.
+    unsafe {
+        let mut control = [std::mem::zeroed::<libc::cmsghdr>(); 2];
+        let space = libc::CMSG_SPACE(fd_size) as usize;
+        assert!(space <= std::mem::size_of_val(&control));
+        let mut msg: libc::msghdr = std::mem::zeroed();
+        msg.msg_iov = &mut iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = control.as_mut_ptr().cast();
+        msg.msg_controllen = space as _;
+        let header = libc::CMSG_FIRSTHDR(&msg);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(fd_size) as _;
+        libc::CMSG_DATA(header)
+            .cast::<RawFd>()
+            .write(writer.as_raw_fd());
+        if libc::sendmsg(socket.as_raw_fd(), &msg, 0) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 /// Called once during single-threaded startup, before opening other listeners or spawning children.

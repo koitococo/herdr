@@ -152,13 +152,17 @@ API 接続だけで起動する場合は、ソケットを有効にする前に 
 
 ソケット起動を使う場合、最後の Space を閉じるか、その最後のシェルを終了すると、新しい Space を作成する代わりにローカルクライアントを切断し、サーバーを停止します。起動後に Space が一つもないまま API と TUI の接続がない状態が 30 秒続いた場合も停止します。次に systemd が管理するソケットに接続すると、サーバーが再び起動します。
 
-実行中のサービスを更新するには、`~/.local/bin/herdr` を新しいバイナリに置き換えてから次のコマンドを実行します。
+**以前のユニットやドロップインから移行するには、一度コールドスタートが必要です。** サービスを停止すると実行中のペインも終了するため、作業を保存し、Herdr の外から `systemctl --user stop herdr.socket herdr.service` を実行してください。対応するバイナリとユニットをインストールし、ドロップインから `ExitType=cgroup` などの競合する設定を削除して、`systemctl --user daemon-reload`、`systemctl --user start herdr.socket` の順に実行します。稼働中の旧サーバーはライブ引き継ぎでは通知用ソケットを取得できません。
+
+以降の更新では、新旧両方のバージョンが systemd ソケットの引き継ぎとメイン PID の変更通知に対応していれば、`~/.local/bin/herdr` を新しいバイナリに置き換えてから次のコマンドを実行します。
 
 ```sh
 systemctl --user reload herdr.service
 ```
 
-`ExecReload` は設定を再読み込みするだけでなく、実験的な `herdr server live-handoff` を実行して、実行中のペインを新しいサーバーに引き継ぎます。新旧両方のバージョンが systemd ソケット使用時の引き継ぎに対応している必要があります。未対応の旧サーバーは初回の更新時に一度再起動する必要があり、実行中のペインも終了します。元のプロセスが終了したときに systemd が新しいサーバーを停止または再起動しないよう、`ExitType=cgroup` と `Restart=no` を残してください。
+`Type=notify` と `NotifyAccess=main` を設定すると、サーバーは起動準備が整った時点で systemd に `READY=1` を送信します。`ExecReload` は実験的な `herdr server live-handoff` を実行して、実行中のペインを新しいサーバーに引き継ぎます。引き継ぎが確定すると、旧サーバーは `MAINPID` で新しいサーバーの PID を systemd に通知してから終了します。
+
+systemd が追跡するメインプロセスが終了すると（`ExitType=main`）、systemd はサービスの cgroup に残ったプロセスをすべて終了します（`KillMode=control-group`）。ペインから起動したバックグラウンドジョブも対象です。`Restart=no` のため、次にソケットへの接続があるまでサーバーは再起動しません。
 
 サーバーを停止し、新しい接続による即時の再起動を防ぐには、`systemctl --user stop herdr.socket herdr.service` を実行します。
 

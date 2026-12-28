@@ -103,7 +103,7 @@ impl HeadlessServer {
     pub(super) fn perform_live_handoff(
         &mut self,
         params: crate::api::schema::ServerLiveHandoffParams,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<u32>> {
         info!("starting live handoff");
         let import_exe = params.import_exe.as_deref().map(std::path::PathBuf::from);
         let socket_path = crate::server::handoff::handoff_socket_path();
@@ -324,7 +324,8 @@ impl HeadlessServer {
         }
         crate::server::handoff::wait_owned_ack(&mut stream);
 
-        Ok(())
+        // Only a committed, socket-activated handoff transfers systemd ownership.
+        Ok(activated.then_some(child_pid))
     }
 
     pub(super) fn finish_live_handoff_shutdown(&mut self) {
@@ -338,7 +339,7 @@ impl HeadlessServer {
     pub(super) fn perform_live_handoff(
         &mut self,
         _params: crate::api::schema::ServerLiveHandoffParams,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<u32>> {
         Err(io::Error::other("live handoff is only supported on Unix"))
     }
 

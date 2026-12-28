@@ -28,9 +28,7 @@ use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::ListenerNonblockingMode;
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
-#[cfg(windows)]
-use tracing::error;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use base64::Engine;
 use bytes::Bytes;
@@ -2973,8 +2971,19 @@ impl HeadlessServer {
         let metadata_expired = self.app.expire_due_metadata(Instant::now());
         if let api::schema::Method::ServerLiveHandoff(params) = &msg.request.method {
             let handoff_result = self.perform_live_handoff(params.clone());
-            let handoff_succeeded = handoff_result.is_ok();
-            let response = match handoff_result {
+            // After commit the successor owns the PTYs. A notification failure
+            // must reach the caller, but cannot roll back the old server.
+            let committed = handoff_result.is_ok();
+            let result = handoff_result.and_then(|successor| match successor {
+                Some(pid) => crate::platform::systemd_main_pid(pid).map_err(|err| {
+                    error!(pid, %err, "handoff committed but systemd notification failed");
+                    io::Error::other(format!(
+                        "handoff committed but could not notify systemd of MAINPID={pid}: {err}"
+                    ))
+                }),
+                None => Ok(()),
+            });
+            let response = match result {
                 Ok(()) => serde_json::to_string(&api::schema::SuccessResponse {
                     id: msg.request.id,
                     result: api::schema::ResponseResult::Ok {},
@@ -2989,7 +2998,7 @@ impl HeadlessServer {
             }
             .unwrap_or_else(|_| "{}".to_string());
             let _ = msg.respond_to.send(response);
-            if handoff_succeeded {
+            if committed {
                 wait_for_live_handoff_response_write(msg.response_write_complete);
                 self.finish_live_handoff_shutdown();
             }

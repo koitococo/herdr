@@ -32,7 +32,7 @@ pub(crate) use shutdown::monitor_host_shutdown;
 mod power;
 pub(crate) use power::monitor_host_power;
 mod systemd;
-pub(crate) use systemd::take_systemd_listeners;
+pub(crate) use systemd::{systemd_main_pid, systemd_ready, take_systemd_listeners};
 
 const WSL_MARKER_ENV_VARS: &[&str] = &["WSL_DISTRO_NAME", "WSL_INTEROP"];
 const PROCESS_DETECTION_ENV_VAR: &str = "HERDR_PROCESS_DETECTION";

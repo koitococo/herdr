@@ -582,6 +582,16 @@ pub use linux::*;
 pub(crate) const SUPPORTS_SYSTEMD_ACTIVATION: bool = cfg!(target_os = "linux");
 
 #[cfg(not(target_os = "linux"))]
+pub(crate) fn systemd_ready() -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn systemd_main_pid(_pid: u32) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn take_systemd_listeners(
     _api: &std::path::Path,
     _client: &std::path::Path,

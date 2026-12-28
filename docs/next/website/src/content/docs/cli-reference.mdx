@@ -156,13 +156,17 @@ For API-only activation, remove the second `ListenStream` before enabling the so
 
 With socket activation, closing the last Space or exiting its last shell detaches local clients and stops the server instead of creating a replacement Space. If the server starts empty and no Space is created, it stops after 30 seconds without API or TUI connections. The next connection to a systemd-managed socket starts the server again.
 
-To upgrade a running service, replace `~/.local/bin/herdr` with the new binary, then run:
+**Migrating from an older unit or drop-in requires a one-time cold start.** Save your work: stopping the service ends running panes. From outside Herdr, run `systemctl --user stop herdr.socket herdr.service`. Install the matching binary and units, remove conflicting drop-in settings such as `ExitType=cgroup`, then run `systemctl --user daemon-reload` and `systemctl --user start herdr.socket`. A live handoff cannot give an already running server the notification socket it needs.
+
+For subsequent upgrades, if both versions support systemd socket handoff and main PID notifications, replace `~/.local/bin/herdr` with the new binary, then run:
 
 ```sh
 systemctl --user reload herdr.service
 ```
 
-`ExecReload` runs experimental `herdr server live-handoff` to transfer running panes, not just reload configuration. Both versions must support handoff with systemd sockets. Older servers without that support need a one-time restart, which ends running panes. Keep `ExitType=cgroup` and `Restart=no` so systemd does not stop or restart the replacement when the original process exits.
+With `Type=notify` and `NotifyAccess=main`, the server signals `READY=1` at startup. `ExecReload` runs experimental `herdr server live-handoff` to transfer running panes. Once the handoff commits, the old server reports the replacement's `MAINPID` to systemd before exiting.
+
+When the tracked server exits (`ExitType=main`), systemd terminates any remaining processes in the service cgroup (`KillMode=control-group`), including background jobs started in panes. With `Restart=no`, the service waits for the next socket connection instead of restarting immediately.
 
 To stop the server and prevent immediate reactivation, run `systemctl --user stop herdr.socket herdr.service`.
 

@@ -4,7 +4,10 @@ Requires=herdr.socket
 After=herdr.socket
 
 [Service]
-ExitType=cgroup
+Type=notify
+NotifyAccess=main
+ExitType=main
+KillMode=control-group
 Environment=HERDR_SOCKET_PATH=%E/herdr/herdr.sock
 ExecStart=%h/.local/bin/herdr server --systemd-socket %E/herdr/herdr.sock
 ExecReload=%h/.local/bin/herdr server live-handoff --import-exe %h/.local/bin/herdr
